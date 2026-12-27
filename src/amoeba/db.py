@@ -474,6 +474,25 @@ class DB:
             "SELECT * FROM messages WHERE chat_id = ? ORDER BY id", (chat_id,)
         ).fetchall()
 
+    def delete_last_reply(self, chat_id: int, reply_uuid: str):
+        """Remove a reply only if it still ends the chat.
+
+        Args:
+            chat_id: The chat being retried.
+            reply_uuid: The original reply's UUID, since SQLite can reuse numeric ids.
+
+        Raises:
+            RuntimeError: Another session changed the last message during generation.
+        """
+        with self._write():
+            cur = self.con.execute(
+                "DELETE FROM messages WHERE uuid = ? AND role = 'assistant' "
+                "AND id = (SELECT MAX(id) FROM messages WHERE chat_id = ?)",
+                (reply_uuid, chat_id),
+            )
+            if not cur.rowcount:
+                raise RuntimeError("chat changed during retry; replacement was not saved")
+
     def delete_message(self, message_id: int):
         """Delete a message with its attachments and the input that sent it.
 

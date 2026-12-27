@@ -191,7 +191,8 @@ class Item:
     cost: int
 
 
-def chat_items(db: DB, chat_id: int, est: Estimator, images_kept: int = 1) -> list[Item]:
+def chat_items(db: DB, chat_id: int, est: Estimator, images_kept: int = 1, *,
+               omit_id: int | None = None) -> list[Item]:
     """Turn a chat's user and assistant messages into items ready to send.
 
     Empty assistant messages are skipped. Only the images_kept most recent messages with
@@ -205,12 +206,13 @@ def chat_items(db: DB, chat_id: int, est: Estimator, images_kept: int = 1) -> li
         chat_id: The chat.
         est: The token estimator.
         images_kept: How many recent messages with images send them.
+        omit_id: The reply being retried, if any.
 
     Returns:
         The items, oldest first.
     """
     attachments = db.attachments_for_chat(chat_id)
-    msgs = [m for m in db.messages(chat_id) if m["role"] in ("user", "assistant")
+    msgs = [m for m in db.messages(chat_id) if m["id"] != omit_id and m["role"] in ("user", "assistant")
             and not (m["role"] == "assistant" and not m["content"].strip())]
     # (empty assistant messages are e.g. failed generations imported from other tools)
     with_images = [m["id"] for m in msgs
@@ -331,7 +333,8 @@ class Built:
 
 
 def build(cfg: Config, db: DB, chat_id: int, n_ctx: int, est: Estimator,
-          extra_user: str | None = None, budget: int | None = None) -> Built:
+          extra_user: str | None = None, budget: int | None = None, *,
+          omit_id: int | None = None) -> Built:
     """Assemble the prompt for the next request.
 
     If the history no longer fits the budget, the start jumps forward and is saved to the
@@ -345,13 +348,14 @@ def build(cfg: Config, db: DB, chat_id: int, n_ctx: int, est: Estimator,
         est: The token estimator.
         extra_user: A user message to append at the end without storing it, or None.
         budget: Overrides the usual prompt budget (compaction knows its own output size).
+        omit_id: The reply to exclude from the prompt while retrying.
 
     Returns:
         The prompt with its size and the numbers behind it.
     """
     chat = db.get_chat(chat_id)
     sys_text = system_text(cfg, chat, db.memories(chat_id))
-    items = chat_items(db, chat_id, est, cfg.images_kept)
+    items = chat_items(db, chat_id, est, cfg.images_kept, omit_id=omit_id)
     limit, reserve, default_budget = limits(cfg, n_ctx)
     budget = budget or default_budget
     sys_cost = est.tokens(sys_text) if sys_text else 0

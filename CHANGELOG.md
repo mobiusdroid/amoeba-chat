@@ -7,6 +7,7 @@ because an older amoeba can't open the database afterwards.
 
 ## [Unreleased]
 
+- Fixed `/retry` losing the previous reply when generation fails or stops early.
 - Added `/copy`, which puts the last reply on the clipboard as Markdown, without the margin
   and line wrapping
 - Changed `amoeba` to `amoeba-chat` in the intro banner

@@ -186,8 +186,8 @@ sequenceDiagram
 
 What happens when it goes wrong:
 
-- **Ctrl+C during the reply** stops it; what arrived so far is stored with
-  `interrupted` in its meta (`repl.Repl.stream`).
+- **Ctrl+C during the reply** stops it. A first reply keeps the partial text with
+  `interrupted` in its meta (`repl.Repl.stream`). A retry keeps the existing reply.
 - **The server fails** (connection, HTTP error, error event, size limit): `repl.Repl.stream`
   prints the error. Your message is already stored, so `/retry` (`repl.Repl.cmd_retry`)
   asks again.
@@ -196,8 +196,14 @@ What happens when it goes wrong:
 
 `/title` and `/distill` ask the model about the chat without adding the question or its
 answer to the chat (`repl.Repl.ask_side_question`, which reuses the cached prompt); `/title`
-then stores the title, and `/distill` the memories you approve. `/retry` deletes the last reply and calls
-`repl.Repl.generate` again; `/undo` deletes the last exchange and puts your text back. `/copy`
+then stores the title, and `/distill` the memories you approve.
+
+`/retry` calls `repl.Repl.generate` with the previous reply omitted from the message list.
+Only a nonblank reply with a normal `stop` finish replaces it. In one transaction,
+`db.DB.delete_last_reply` verifies the original UUID still ends the chat and removes
+that reply, then `db.DB.add_message` saves the replacement. See `tests/test_retry.py`.
+
+`/undo` deletes the last exchange and puts your text back. `/copy`
 (`repl.Repl.cmd_copy`) takes the last reply from the database, not from the screen, so it has
 no margin or wrapping; only `wrap.safe` is applied.
 

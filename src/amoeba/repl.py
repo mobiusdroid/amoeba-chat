@@ -863,13 +863,17 @@ class Repl:
         res.text, res.reasoning = "".join(text), "".join(reasoning)
         return res
 
-    def context(self):
+    def context(self, *, omit_id: int | None = None):
         """Build the prompt for the current chat and report trimming and notes.
+
+        Args:
+            omit_id: The reply being retried, if any.
 
         Returns:
             The built prompt.
         """
-        built = build(self.cfg, self.db, self.chat_id, self.client.n_ctx(), self.est)
+        built = build(self.cfg, self.db, self.chat_id, self.client.n_ctx(), self.est,
+                      omit_id=omit_id)
         if built.dropped_now:
             later = (" they will be added to the summary after this reply;" if self.cfg.auto_compact
                      else " /compact adds them to the summary;")
@@ -879,19 +883,29 @@ class Repl:
             print(yellow(f"! {note}"))
         return built
 
-    def generate(self):
+    def generate(self, *, replace=None):
         """Get the model's reply to the current chat, store it and print timing stats.
 
         A compaction is started afterwards if the context is nearly full.
+
+        Args:
+            replace: The saved assistant row to replace on a successful retry, if any.
         """
-        built = self.context()
+        built = self.context(omit_id=replace["id"] if replace is not None else None)
         res = self.stream(built.messages)
+        if replace is not None and (res.error or res.interrupted or not res.text.strip()
+                                    or res.info.get("finish_reason") != "stop"):
+            print(dim("retry incomplete; kept the previous reply"))
+            return
         if res.text or res.reasoning:
             meta = {"timings": res.info.get("timings"), "usage": res.info.get("usage"),
                     "finish_reason": res.info.get("finish_reason"), "interrupted": res.interrupted}
-            self.db.add_message(self.chat_id, "assistant", res.text, reasoning=res.reasoning or None,
-                                model=self.client.model_name() or None,
-                                meta={k: v for k, v in meta.items() if v})
+            model = self.client.model_name() or None
+            with self.db.transaction():
+                if replace is not None:
+                    self.db.delete_last_reply(self.chat_id, replace["uuid"])
+                self.db.add_message(self.chat_id, "assistant", res.text, reasoning=res.reasoning or None,
+                                    model=model, meta={k: v for k, v in meta.items() if v})
         elif res.error:
             print(dim("your message is saved; /retry to try again"))
         t = res.info.get("timings") or {}
@@ -1235,13 +1249,13 @@ class Repl:
             arg: The text after the command name. Ignored.
         """
         msgs = self.db.messages(self.chat_id)
+        previous = None
         if msgs and msgs[-1]["role"] == "assistant":
-            self.db.delete_message(msgs[-1]["id"])
-            msgs = msgs[:-1]
+            previous = msgs.pop()
         if not msgs or msgs[-1]["role"] != "user":
             print(dim("nothing to retry"))
             return
-        self.generate()
+        self.generate(replace=previous)
 
     def cmd_undo(self, arg):
         """/undo: remove the last exchange; its text and attachments go back to the prompt.
