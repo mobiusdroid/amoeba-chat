@@ -177,9 +177,10 @@ def _ask(client: Client, messages: list[dict], max_tokens: int, cancel: threadin
 
     Raises:
         Cancelled: cancel was set.
-        RuntimeError: The request failed.
+        RuntimeError: The request failed or the server did not confirm a normal stop.
     """
     text = []
+    finish_reason = None
     if cancel is not None and cancel.is_set():
         raise Cancelled
     try:
@@ -191,8 +192,16 @@ def _ask(client: Client, messages: list[dict], max_tokens: int, cancel: threadin
             elif kind == "content":
                 text.append(val)
                 progress(f"{label}: writing summary ({len(''.join(text).split()):,} words)")
+            elif kind == "done":
+                finish_reason = val.get("finish_reason")
     except (httpx.HTTPError, ServerError) as e:
         raise RuntimeError(str(e) or e.__class__.__name__) from e
+    if cancel is not None and cancel.is_set():
+        raise Cancelled
+    if finish_reason == "length":
+        raise RuntimeError("incomplete summary discarded because the model reached its token limit")
+    if finish_reason != "stop":
+        raise RuntimeError("incomplete summary discarded because the server did not confirm a normal stop")
     return "".join(text)
 
 

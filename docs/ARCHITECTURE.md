@@ -295,6 +295,9 @@ sequenceDiagram
   The smaller budget for a summary request only affects that request. Cancelling leaves
   the saved start unchanged. If the full history fits, a partial summary takes no space
   in the next prompt.
+- For each chunk and the final summary, `compaction._ask` requires a `stop` finish reason.
+  A token limit or an unconfirmed finish leaves the last completed summary and its
+  coverage intact. The rejected reply contributes no memory suggestions.
 - The model's reply is split into the summary and NEW MEMORIES by `compaction.parse`, which
   runs in linear time on any reply (`test_linear_parsing.py`).
 - `compaction.run` reports failures and cancelling in its `compaction.Result` (server

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import threading
+from unittest.mock import Mock
 
 import httpx
 import pytest
@@ -135,6 +136,47 @@ def test_failures_change_nothing(db, cfg, reply, expect):
     res = run(cfg, db, FakeClient(reply), chat_id)
     assert not res.ok and expect in res.message
     assert _snapshot(db, chat_id) == before
+
+
+@pytest.mark.parametrize("ending", [
+    [("done", {"finish_reason": "length"})],
+    [("done", {"finish_reason": "content_filter"})],
+    [("done", {"finish_reason": None})],
+    [],
+])
+def test_incomplete_summary_preserves_previous_state(db, cfg, ending):
+    """Reject even a parseable summary when generation did not finish normally.
+
+    Args:
+        db: Temporary database.
+        cfg: Default settings.
+        ending: Final stream events after the model writes the summary.
+    """
+    chat_id, _ = _chat_with_gap(db)
+    before = _snapshot(db, chat_id)
+    client = Mock()
+    client.stream_chat.return_value = [("content", REPLY), *ending]
+    result = run(cfg, db, client, chat_id)
+    assert not result.ok and "incomplete summary" in result.message
+    assert _snapshot(db, chat_id) == before
+
+
+def test_truncated_chunk_preserves_last_completed_chunk(db):
+    """A truncated second chunk cannot claim coverage or replace the first."""
+    cfg = Config(context_limit=1200, reply_reserve=100, summary_words=50)
+    chat_id = db.create_chat()
+    ids = add_turns(db, chat_id, 12, size=300)
+    db.update_chat(chat_id, context_start_id=ids[-2])
+    client = Mock()
+    client.stream_chat.side_effect = [
+        [("content", "first part"), ("done", {"finish_reason": "stop"})],
+        [("content", REPLY), ("done", {"finish_reason": "length"})],
+    ]
+    result = run(cfg, db, client, chat_id)
+    assert not result.ok and "token limit" in result.message
+    first_chunk = client.stream_chat.call_args_list[0].args[0]
+    covered = sum(m["content"].startswith(("question ", "answer ")) for m in first_chunk)
+    assert _snapshot(db, chat_id) == ("first part", ids[covered - 1], ids[-2], 0)
 
 
 def test_cancel_changes_nothing(db, cfg):
