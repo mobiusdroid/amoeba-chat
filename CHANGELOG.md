@@ -7,20 +7,31 @@ because an older amoeba can't open the database afterwards.
 
 ## [Unreleased]
 
-- Disabled thinking for compaction, cache warming, `/title` and `/distill` regardless of
-  the chat or global thinking setting.
-- Added `/think` to control thinking and its token budget per chat, with a configurable
-  global default in `config.toml`. See `/help` for the options.
-- Extracted chat lifecycle and reply generation from the interactive chat loop. Saving a user
-  message with its attachments and undoing an exchange now each use one transaction.
+## [0.2.0] - 2026-12-27
 
-- Fixed `/undo` and `/retry` leaving removed messages in conversation summaries.
-- Fixed compaction accepting truncated summaries as complete.
-- Fixed cancelled or failed compaction hiding earlier messages from subsequent prompts.
-- Fixed `/retry` losing the previous reply when generation fails or stops early.
-- Added `/copy`, which puts the last reply on the clipboard as Markdown, without the margin
-  and line wrapping
-- Changed `amoeba` to `amoeba-chat` in the intro banner
+### Added
+
+- `/think` controls thinking and its token budget per chat. Set the global default in
+  `config.toml`. See `/help` for the options.
+- `/copy` copies the last reply to the clipboard as Markdown, without terminal margins
+  or line wrapping.
+
+### Changed
+
+- Compaction, cache warming, `/title` and `/distill` now run with thinking disabled
+  regardless of the chat or global setting.
+- Saving a message with its attachments and undoing an exchange each use a single
+  database transaction.
+- Separate services now handle chat lifecycle and reply generation outside the
+  interactive chat loop.
+- The intro banner now shows `amoeba-chat` instead of `amoeba`.
+
+### Fixed
+
+- `/retry` keeps the previous reply if generation fails or stops early.
+- `/undo` and `/retry` clear summaries that cover removed messages.
+- Compaction rejects truncated summaries.
+- Cancelled or failed compaction no longer hides earlier messages from subsequent prompts.
 
 ## [0.1.1] - 2026-12-13
 
@@ -57,6 +68,7 @@ First release.
 - `amoeba import chats` for amoeba JSONL and OpenAI-format chats, and
   `amoeba import memories`.
 
-[Unreleased]: https://github.com/mobiusdroid/amoeba-chat/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/mobiusdroid/amoeba-chat/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/mobiusdroid/amoeba-chat/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/mobiusdroid/amoeba-chat/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/mobiusdroid/amoeba-chat/releases/tag/v0.1.0
