@@ -11,11 +11,11 @@ import sqlite3
 import stat
 
 import pytest
+from conftest import headless_repl
 
 from amoeba import cli, exporters, private
 from amoeba.db import DB
 from amoeba.private import UnsafeTarget, open_private, write_private
-from amoeba.repl import Repl
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"\0" * 16
 
@@ -396,8 +396,7 @@ def repl(db):
     Returns:
         The Repl.
     """
-    r = Repl.__new__(Repl)
-    r.db, r.chat_id = db, db.chat
+    r = headless_repl(db, db.chat)
     return r
 
 

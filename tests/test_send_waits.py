@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import threading
 
-from amoeba.repl import Repl
+from conftest import headless_repl
 
 
 def test_message_waits_for_running_compaction(db, capsys):
@@ -14,8 +14,7 @@ def test_message_waits_for_running_compaction(db, capsys):
     worker = threading.Thread(target=lambda: release.wait(5), daemon=True)
     worker.start()
 
-    r = Repl.__new__(Repl)                   # no terminal or server needed
-    r.db, r.chat_id, r.pending = db, chat_id, []
+    r = headless_repl(db, chat_id)
     r.bg = {"thread": worker, "cancel": threading.Event(), "status": "compacting…",
             "result": None, "chat_id": chat_id}
     seen = {}

@@ -8,10 +8,10 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from conftest import headless_repl
 
 from amoeba import cli
 from amoeba.db import DB
-from amoeba.repl import Repl
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -49,8 +49,7 @@ def test_every_default_export_and_backup_name_is_gitignored(tmp_path, monkeypatc
                  ["backup"]):
         assert cli.main(["--config", str(cfg), *args]) == 0
 
-    r = Repl.__new__(Repl)                   # /export inside a chat
-    r.db, r.chat_id = db, chat
+    r = headless_repl(db, chat)
     for fmt in ("markdown", "jsonl"):
         r.cmd_export(fmt)
 
@@ -67,8 +66,7 @@ def test_markdown_export_in_a_chat_goes_into_its_own_folder(tmp_path, monkeypatc
     db = DB(tmp_path / "chat.db")
     chat = db.create_chat("t")
     db.add_message(chat, "user", "hi")
-    r = Repl.__new__(Repl)
-    r.db, r.chat_id = db, chat
+    r = headless_repl(db, chat)
     r.cmd_export("")
     assert [p.name for p in (tmp_path / f"chat-{chat}-markdown").iterdir()] == [f"{chat:04d}-t.md"]
     assert not list(tmp_path.glob("*.md"))

@@ -1,9 +1,9 @@
 """A retry replaces the last reply only after a successful generation."""
 
 import pytest
+from conftest import headless_repl
 
-from amoeba.context import Estimator, build
-from amoeba.repl import ChatHistory, Repl, StreamResult
+from amoeba.generation import StreamResult
 
 
 @pytest.fixture
@@ -19,12 +19,9 @@ def chat(cfg, db, monkeypatch, fake_client):
     Returns:
         A REPL without an interactive terminal.
     """
-    r = Repl.__new__(Repl)
-    r.cfg, r.db, r.chat_id = cfg, db, db.create_chat()
-    r.client = fake_client("replacement")
+    r = headless_repl(db, db.create_chat(), cfg, fake_client("replacement"))
     monkeypatch.setattr(r.client, "n_ctx", lambda: 8192, raising=False)
     monkeypatch.setattr(r.client, "model_name", lambda: "test", raising=False)
-    r.est, r.bg, r.markdown = Estimator(), None, False
     db.add_message(r.chat_id, "user", "question")
     db.add_message(r.chat_id, "assistant", "original", reasoning="thought", meta={"x": 1})
     return r
@@ -144,7 +141,6 @@ def compacted(chat):
     reply = db.add_message(cid, "assistant", "obsolete answer")
     db.set_summary(cid, "obsolete summary", reply)
     db.update_chat(cid, context_start_id=question)
-    chat.history, chat.pending = ChatHistory(db, cid), []
     chat.cfg.auto_compact = False
     return chat
 
@@ -170,7 +166,7 @@ def test_remove_covered_exchange(compacted, command):
     row = r.db.get_chat(r.chat_id)
     assert row["summary"] is None and row["summary_updated_at"] is None
     assert row["summary_upto_id"] == row["context_start_id"] == 0
-    built = build(r.cfg, r.db, r.chat_id, 8192, r.est)
+    built = r.generation.context(r.chat_id)
     assert "obsolete" not in str(built.messages) and built.start == 0
 
 

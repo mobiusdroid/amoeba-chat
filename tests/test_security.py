@@ -7,6 +7,7 @@ import re
 import stat
 
 import pytest
+from conftest import headless_repl
 
 from amoeba import config as config_mod
 from amoeba import exporters
@@ -307,31 +308,13 @@ def test_attachment_without_a_name():
     assert Attachment("text", None, "text/plain", text="x").describe() == "(unnamed) (1 chars)"
 
 
-def _repl(db, chat_id):
-    """Create a Repl for a chat without a terminal or server.
-
-    Args:
-        db: The database.
-        chat_id: The chat.
-
-    Returns:
-        The Repl.
-    """
-    from amoeba.repl import Repl
-    r = Repl.__new__(Repl)                   # no terminal or server needed
-    r.db, r.chat_id, r.pending, r.next_default = db, chat_id, [], ""
-    from amoeba.repl import ChatHistory
-    r.history = ChatHistory(db, chat_id)
-    return r
-
-
 def test_undo_of_an_imported_message_shows_clean_names(tmp_path, capsys):
     """/undo and /pending show imported attachment names cleaned."""
     db = DB(tmp_path / "chat.db")
     chat = db.create_chat("imported")
     mid = db.add_message(chat, "user", "see attached")
     db.add_attachment(mid, "text", f"notes{OSC52}.txt", "text/plain", text="hello")
-    r = _repl(db, chat)
+    r = headless_repl(db, chat)
     r.cmd_undo("")
     r.cmd_pending("")
     out = capsys.readouterr().out
@@ -344,7 +327,7 @@ def test_attaching_a_file_with_escapes_in_its_name(tmp_path, capsys):
     from amoeba.repl import Repl
     path = tmp_path / f"evil{OSC52}.txt"
     path.write_text("hi")
-    r = _repl(None, 1)
+    r = headless_repl(None, 1)
     r.client = type("C", (), {"vision": lambda self: None})()
     Repl.cmd_file(r, "'" + str(path) + "'")
     assert len(r.pending) == 1

@@ -7,6 +7,9 @@ because an older amoeba can't open the database afterwards.
 
 ## [Unreleased]
 
+- Extracted chat lifecycle and reply generation from the interactive chat loop. Saving a user
+  message with its attachments and undoing an exchange now each use one transaction.
+
 - Fixed `/undo` and `/retry` leaving removed messages in conversation summaries.
 - Fixed compaction accepting truncated summaries as complete.
 - Fixed cancelled or failed compaction hiding earlier messages from subsequent prompts.

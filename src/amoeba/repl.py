@@ -10,10 +10,8 @@ import sys
 import tempfile
 import threading
 import time
-from dataclasses import dataclass, field
 from pathlib import Path
 
-import httpx
 from prompt_toolkit import PromptSession
 from prompt_toolkit import prompt as pt_prompt
 from prompt_toolkit.history import History
@@ -27,10 +25,12 @@ from amoeba import compaction, exporters
 from amoeba.markdown import Renderer, render
 from amoeba.wrap import WordWrapProcessor, Wrapper, safe, when as _when, wrap
 from amoeba.attachments import AttachError, Attachment
-from amoeba.client import Client, ServerError
+from amoeba.client import Client
 from amoeba.clipboard import ClipboardError, copy_text
 from amoeba.config import Config
-from amoeba.context import Estimator, build, merge_same_role, system_text
+from amoeba.context import Built, system_text
+from amoeba.generation import GenerationService, StreamResult, collect_stream
+from amoeba.lifecycle import ChatLifecycle, one_line
 from amoeba.db import DB
 from amoeba.private import existing
 
@@ -155,25 +155,6 @@ TITLE_PROMPT = (
 
 class Quit(Exception):
     """Raised by /quit to end the chat loop."""
-
-
-@dataclass
-class StreamResult:
-    """What a streamed reply returned.
-
-    Attributes:
-        text: The reply's text.
-        reasoning: The model's reasoning text.
-        info: The final event's "timings", "usage" and "finish_reason".
-        interrupted: Whether the user stopped the reply with Ctrl+C.
-        error: Why the request failed, or None.
-    """
-
-    text: str = ""
-    reasoning: str = ""
-    info: dict = field(default_factory=dict)
-    interrupted: bool = False
-    error: str | None = None
 
 
 class Status:
@@ -413,20 +394,6 @@ def chat_history(cfg: Config, db: DB, chat_id: int | None) -> ChatHistory:
     return ChatHistory(db, chat_id, keep=cfg.input_history)
 
 
-def _one_line(text: str, width: int = 70) -> str:
-    """Shorten text to one line for lists.
-
-    Args:
-        text: The text; control characters are removed.
-        width: The most characters to keep.
-
-    Returns:
-        The text with its whitespace collapsed, cut with "…" if it is too long.
-    """
-    text = " ".join(safe(text).split())
-    return text if len(text) <= width else text[: width - 1] + "…"
-
-
 class Repl:
     """The interactive chat: the prompt loop and its /commands.
 
@@ -435,8 +402,8 @@ class Repl:
         db: The database.
         client: The server connection.
         chat_id: The current chat, or None for a new one that isn't saved yet.
-        draft: The new chat's title and system prompt, used when it is saved.
-        est: The token estimator, calibrated as replies come in.
+        chats: Active chat, draft settings and exchange storage.
+        generation: Model requests, reply persistence and token estimates.
         markdown: Whether replies are rendered as Markdown.
         pending: Attachments to send with the next message.
         next_default: Text to put in the next prompt, e.g. a message that wasn't sent.
@@ -462,9 +429,8 @@ class Repl:
             system_prompt: The new chat's system prompt; None to use the config's.
         """
         self.cfg, self.db, self.client = cfg, db, client
-        self.chat_id = chat_id
-        self.draft = {"title": title, "system_prompt": system_prompt}
-        self.est = Estimator()
+        self.chats = ChatLifecycle(db, chat_id, title, system_prompt)
+        self.generation = GenerationService(cfg, db, client)
         self.markdown = cfg.render_markdown and TTY
         self.pending: list[Attachment] = []
         self.next_default = ""
@@ -518,6 +484,16 @@ class Repl:
             "context": self.cmd_context, "export": self.cmd_export, "info": self.cmd_info,
             "quit": self.cmd_quit, "exit": self.cmd_quit, "q": self.cmd_quit,
         }
+
+    @property
+    def chat_id(self) -> int | None:
+        """Return the selected chat number, or None for an unsaved draft."""
+        return self.chats.chat_id
+
+    @property
+    def draft(self):
+        """Return the settings for the current unsaved chat."""
+        return self.chats.draft
 
     def run(self):
         """Run the chat loop until the user quits.
@@ -652,12 +628,12 @@ class Repl:
             """
             db, client = DB(self.cfg.db_path), Client(self.cfg)
             try:
-                res = compaction.run(self.cfg, db, client, chat_id, self.est, n_ctx,
+                res = compaction.run(self.cfg, db, client, chat_id, self.generation.est, n_ctx,
                                      progress=set_status, cancel=cancel)
                 state["result"] = res
                 if res.ok and not cancel.is_set():
                     set_status("preparing next turn…")
-                    compaction.warm_cache(self.cfg, db, client, chat_id, self.est, n_ctx,
+                    compaction.warm_cache(self.cfg, db, client, chat_id, self.generation.est, n_ctx,
                                           progress=set_status, cancel=cancel)
             except Exception as e:  # never let a background failure kill the chat
                 state["result"] = compaction.Result(False, f"compaction failed: {e}")
@@ -806,48 +782,50 @@ class Repl:
         Returns:
             The reply, with how it ended.
         """
-        res = StreamResult()
         status = Status()
-        text, reasoning = [], []
+        chars = 0
         in_reasoning = False
         wrote = False
         wr = Wrapper(margin=self.cfg.reply_margin) if TTY else None
         md = Renderer(wr.width if wr else None, self.cfg.code_theme) if self.markdown else None
         put = wr.feed if wr else (lambda s: s)
         status.show("waiting for server…")
+
+        def display(kind, val):
+            """Render a single event while the service collects the response.
+
+            Args:
+                kind: Progress, reasoning, content or completion.
+                val: The event payload.
+            """
+            nonlocal in_reasoning, wrote, chars
+            if kind == "progress":
+                total, done, cache = val.get("total", 0), val.get("processed", 0), val.get("cache", 0)
+                status.show(f"processing prompt {done:,}/{total:,} tokens"
+                            + (f" ({cache:,} cached)" if cache else ""))
+            elif kind == "reasoning":
+                if show and self.cfg.show_reasoning:
+                    status.clear()
+                    sys.stdout.write(put(dim(safe(val))))
+                    sys.stdout.flush()
+                    in_reasoning = wrote = True
+                else:
+                    status.show("thinking…")
+            elif kind == "content":
+                if show:
+                    status.clear()
+                    if in_reasoning:
+                        sys.stdout.write(put("\n\n"))
+                        in_reasoning = False
+                    sys.stdout.write(put(md.feed(val) if md else safe(val)))
+                    sys.stdout.flush()
+                    wrote = True
+                else:
+                    chars += len(val)
+                    status.show(f"generating… {chars:,} chars")
+
         try:
-            for kind, val in self.client.stream_chat(messages, **extra):
-                if kind == "progress":
-                    total, done, cache = val.get("total", 0), val.get("processed", 0), val.get("cache", 0)
-                    status.show(f"processing prompt {done:,}/{total:,} tokens"
-                                + (f" ({cache:,} cached)" if cache else ""))
-                elif kind == "reasoning":
-                    reasoning.append(val)
-                    if show and self.cfg.show_reasoning:
-                        status.clear()
-                        sys.stdout.write(put(dim(safe(val))))
-                        sys.stdout.flush()
-                        in_reasoning = wrote = True
-                    else:
-                        status.show("thinking…")
-                elif kind == "content":
-                    text.append(val)
-                    if show:
-                        status.clear()
-                        if in_reasoning:
-                            sys.stdout.write(put("\n\n"))
-                            in_reasoning = False
-                        sys.stdout.write(put(md.feed(val) if md else safe(val)))
-                        sys.stdout.flush()
-                        wrote = True
-                    else:
-                        status.show(f"generating… {len(''.join(text)):,} chars")
-                elif kind == "done":
-                    res.info = val
-        except KeyboardInterrupt:
-            res.interrupted = True
-        except (httpx.HTTPError, ServerError) as e:
-            res.error = str(e) or e.__class__.__name__
+            res = collect_stream(self.client, messages, display, **extra)
         finally:
             status.clear()
             if md and wrote:
@@ -860,20 +838,14 @@ class Repl:
             print(dim("[stopped]"))
         if res.error:
             print(red(f"! {safe(res.error)}"))
-        res.text, res.reasoning = "".join(text), "".join(reasoning)
         return res
 
-    def context(self, *, omit_id: int | None = None):
-        """Build the prompt for the current chat and report trimming and notes.
+    def report_context(self, built: Built):
+        """Report trimming and prompt warnings before sending a request.
 
         Args:
-            omit_id: The reply being retried, if any.
-
-        Returns:
-            The built prompt.
+            built: Prepared prompt with its budget and warnings.
         """
-        built = build(self.cfg, self.db, self.chat_id, self.client.n_ctx(), self.est,
-                      omit_id=omit_id)
         if built.dropped_now:
             later = (" they will be added to the summary after this reply;" if self.cfg.auto_compact
                      else " /compact adds them to the summary;")
@@ -881,7 +853,6 @@ class Repl:
                       f"{later} this turn reprocesses the whole prompt]"))
         for note in built.notes:
             print(yellow(f"! {note}"))
-        return built
 
     def generate(self, *, replace=None):
         """Get the model's reply to the current chat, store it and print timing stats.
@@ -891,51 +862,22 @@ class Repl:
         Args:
             replace: The saved assistant row to replace on a successful retry, if any.
         """
-        built = self.context(omit_id=replace["id"] if replace is not None else None)
-        res = self.stream(built.messages)
-        if replace is not None and (res.error or res.interrupted or not res.text.strip()
-                                    or res.info.get("finish_reason") != "stop"):
+        outcome = self.generation.generate(self.chat_id, replace=replace, stream=self.stream,
+                                           on_context=self.report_context)
+        if outcome.kept_previous:
             print(dim("retry incomplete; kept the previous reply"))
             return
-        if res.text or res.reasoning:
-            meta = {"timings": res.info.get("timings"), "usage": res.info.get("usage"),
-                    "finish_reason": res.info.get("finish_reason"), "interrupted": res.interrupted}
-            model = self.client.model_name() or None
-            with self.db.transaction():
-                if replace is not None:
-                    self.db.delete_last_reply(self.chat_id, replace["uuid"])
-                self.db.add_message(self.chat_id, "assistant", res.text, reasoning=res.reasoning or None,
-                                    model=model, meta={k: v for k, v in meta.items() if v})
-        elif res.error:
+        res = outcome.reply
+        if res.error and not (res.text or res.reasoning):
             print(dim("your message is saved; /retry to try again"))
-        t = res.info.get("timings") or {}
-        if t:
-            actual = (t.get("prompt_n") or 0) + (t.get("cache_n") or 0)
-            self.est.calibrate(built.chars, built.images, actual)
-            if self.cfg.show_stats:
-                print()
-                print(dim(f"[prompt {t.get('prompt_n', 0):,} new + {t.get('cache_n', 0):,} cached tok"
-                          f" in {(t.get('prompt_ms') or 0) / 1000:.1f}s · reply {t.get('predicted_n', 0):,} tok"
-                          f" at {t.get('predicted_per_second') or 0:.1f} tok/s]"))
-        if res.text and not res.error:
-            used = ((t.get("prompt_n") or 0) + (t.get("cache_n") or 0) + (t.get("predicted_n") or 0)
-                    if t else built.est_tokens + self.est.tokens(res.text))
-            self.maybe_compact(built, used)
-
-    def maybe_compact(self, built, used_tokens: int):
-        """Start a background compaction when the context is nearly full (or has a gap).
-
-        Args:
-            built: The prompt that was just sent.
-            used_tokens: The tokens the prompt and reply took.
-        """
-        if not self.cfg.auto_compact or (self.bg and self.bg["thread"].is_alive()):
-            return
-        if built.gap:
-            self.start_background(self.chat_id, f"{built.gap} older messages aren't in the summary yet")
-        elif used_tokens >= built.budget * self.cfg.compact_at:
-            pct = round(100 * used_tokens / built.budget)
-            self.start_background(self.chat_id, f"context {pct}% full")
+        t = res.info.get("timings")
+        if t and self.cfg.show_stats:
+            print()
+            print(dim(f"[prompt {t.get('prompt_n', 0):,} new + {t.get('cache_n', 0):,} cached tok"
+                      f" in {(t.get('prompt_ms') or 0) / 1000:.1f}s · reply {t.get('predicted_n', 0):,} tok"
+                      f" at {t.get('predicted_per_second') or 0:.1f} tok/s]"))
+        if outcome.compact_reason and not (self.bg and self.bg["thread"].is_alive()):
+            self.start_background(self.chat_id, outcome.compact_reason)
 
     def ask_side_question(self, instruction: str, **extra) -> StreamResult:
         """Ask about the chat without saving anything. Reuses the cached prompt prefix.
@@ -947,9 +889,8 @@ class Repl:
         Returns:
             The reply, which isn't printed.
         """
-        built = self.context()
-        msgs = merge_same_role(built.messages + [{"role": "user", "content": instruction}])
-        return self.stream(msgs, show=False, **extra)
+        return self.generation.ask_side_question(self.chat_id, instruction, stream=self.stream,
+                                                 on_context=self.report_context, **extra)
 
     def send(self, text: str, typed: str | None = None):
         """Send a message with its attachments and get the reply.
@@ -984,25 +925,14 @@ class Repl:
         attachments = self.pending + inline
         if any(a.kind == "image" for a in attachments) and self.client.vision() is False:
             print(yellow("! the server reports no vision support; the image will probably be ignored"))
-        if self.chat_id is None:
-            self.save_new_chat()
-        mid = self.db.add_message(self.chat_id, "user", text)
+        new = self.chat_id is None
+        mid = self.chats.append(text, attachments)
+        self.pending = []
+        if new:
+            self.history.save(self.chat_id)
         if typed is not None:
             self.history.link(typed, mid)
-        for a in attachments:
-            self.db.add_attachment(mid, a.kind, a.name, a.mime, data=a.data, text=a.text)
-        self.pending = []
-        chat = self.db.get_chat(self.chat_id)
-        if not chat["title"]:
-            first = next((ln for ln in text.splitlines() if ln.strip()), "")
-            title = _one_line(first, 60) or (attachments[0].name if attachments else "")
-            self.db.update_chat(self.chat_id, title=title)
         self.generate()
-
-    def save_new_chat(self):
-        """Save the new chat: its first message is about to be stored."""
-        self.chat_id = self.db.create_chat(self.draft["title"], self.draft["system_prompt"])
-        self.history.save(self.chat_id)
 
     def not_saved(self, what: str = "nothing in this chat yet") -> bool:
         """Check whether the current chat is a new one that isn't saved yet, saying so if it is.
@@ -1033,8 +963,7 @@ class Repl:
             chat_id: The chat, or None for a new one.
             title: The new chat's title.
         """
-        self.chat_id = chat_id
-        self.draft = {"title": title, "system_prompt": None}
+        self.chats.switch(chat_id, title)
         self.history.switch(chat_id)
         self.show_chat(last=2)
 
@@ -1072,13 +1001,11 @@ class Repl:
         Returns:
             The chat's row, or None.
         """
+        matches = self.chats.matches(arg)
         arg = arg.strip().lstrip("#")
-        if arg.isdigit():
-            chat = self.db.get_chat(int(arg))
-            if not chat:
-                print(red(f"no chat #{arg}"))
-            return chat
-        matches = self.db.find_chats_by_title(arg)
+        if not matches and arg.isdigit():
+            print(red(f"no chat #{arg}"))
+            return None
         if len(matches) == 1:
             return matches[0]
         if not matches:
@@ -1110,11 +1037,10 @@ class Repl:
         if not arg:
             print(dim("usage: /rename <new title>"))
             return
+        self.chats.rename(arg)
         if self.chat_id is None:
-            self.draft["title"] = arg
             print(dim(f"renamed to {arg!r} (saved with your first message)"))
             return
-        self.db.update_chat(self.chat_id, title=arg)
         print(dim(f"renamed to {arg!r}"))
 
     def cmd_title(self, arg):
@@ -1131,7 +1057,7 @@ class Repl:
         res = self.ask_side_question(TITLE_PROMPT, max_tokens=32)
         title = next((ln for ln in res.text.splitlines() if ln.strip()), "").strip(" \"'*#`.")
         if title:
-            self.db.update_chat(self.chat_id, title=title[:80])
+            self.chats.rename(title[:80])
             print(dim(f"titled {safe(title[:80])!r}"))
 
     def cmd_delete(self, arg):
@@ -1149,10 +1075,11 @@ class Repl:
         answer = input(f"Delete #{chat['id']} {safe(chat['title']) or '(untitled)'!r} and its {n} messages? [y/N] ")
         if answer.strip().lower() not in ("y", "yes"):
             return
-        self.db.delete_chat(chat["id"])
+        changed = self.chats.delete(chat["id"])
         print(dim("deleted"))
-        if chat["id"] == self.chat_id:
-            self.switch(None)
+        if changed:
+            self.history.switch(None)
+            self.show_chat(last=2)
 
     def cmd_search(self, arg):
         """/search <words>: find messages with all the words, in all chats.
@@ -1167,8 +1094,8 @@ class Repl:
         if not rows:
             print(dim("no matches"))
         for r in rows:
-            print(f"#{r['chat_id']:<4} {bold(_one_line(r['title'] or '(untitled)', 40))} "
-                  f"{dim(r['role'] + ':')} {_one_line(r['snippet'], 90)}")
+            print(f"#{r['chat_id']:<4} {bold(one_line(r['title'] or '(untitled)', 40))} "
+                  f"{dim(r['role'] + ':')} {one_line(r['snippet'], 90)}")
 
     def cmd_history(self, arg):
         """/history [n]: show the current chat's last messages.
@@ -1197,11 +1124,10 @@ class Repl:
                 print(safe(chat["system_prompt"]) or dim("(none)"))
             return
         value = None if arg == "-" else ("" if arg == "none" else arg)
+        self.chats.set_system_prompt(value)
         if self.chat_id is None:
-            self.draft["system_prompt"] = value
             print(dim("system prompt set (saved with your first message)"))
             return
-        self.db.update_chat(self.chat_id, system_prompt=value)
         print(dim("system prompt updated (the next reply reprocesses the full prompt)"))
 
     def editor(self, initial: str = "", suffix: str = ".md") -> str | None:
@@ -1248,14 +1174,11 @@ class Repl:
         Args:
             arg: The text after the command name. Ignored.
         """
-        msgs = self.db.messages(self.chat_id)
-        previous = None
-        if msgs and msgs[-1]["role"] == "assistant":
-            previous = msgs.pop()
-        if not msgs or msgs[-1]["role"] != "user":
+        target = self.chats.retry_target()
+        if target is None:
             print(dim("nothing to retry"))
             return
-        self.generate(replace=previous)
+        self.generate(replace=target if target["role"] == "assistant" else None)
 
     def cmd_undo(self, arg):
         """/undo: remove the last exchange; its text and attachments go back to the prompt.
@@ -1263,21 +1186,14 @@ class Repl:
         Args:
             arg: The text after the command name. Ignored.
         """
-        msgs = self.db.messages(self.chat_id)
-        if not msgs:
+        exchange = self.chats.undo()
+        if exchange is None:
             print(dim("nothing to undo"))
             return
-        atts = self.db.attachments_for_chat(self.chat_id)
-        if msgs[-1]["role"] == "assistant":
-            self.db.delete_message(msgs.pop()["id"])
-        if msgs and msgs[-1]["role"] == "user":
-            last = msgs.pop()
-            for a in atts.get(last["id"], []):
-                if a["data"] or a["text"]:
-                    self.pending.append(Attachment(a["kind"], a["name"], a["mime"], a["data"], a["text"]))
-            self.db.delete_message(last["id"])      # (and the input that sent it)
+        if exchange.text is not None:
+            self.pending.extend(exchange.attachments)
             self.history.reload()
-            self.next_default = last["content"]
+            self.next_default = exchange.text
         print(dim("removed the last exchange; your message is back in the prompt"))
 
     def cmd_copy(self, arg):
@@ -1510,7 +1426,7 @@ class Repl:
             self.db.update_chat(self.chat_id, context_start_id=0)
             print(dim("the full history will be sent again (trimmed, and compacted if needed, when it doesn't fit)"))
             return
-        built = build(self.cfg, self.db, self.chat_id, self.client.n_ctx(), self.est)
+        built = self.generation.context(self.chat_id)
         chat = self.db.get_chat(self.chat_id)
         sys_len = len(system_text(self.cfg, chat, self.db.memories(self.chat_id)))
         pct = round(100 * built.est_tokens / built.budget)
@@ -1521,7 +1437,7 @@ class Repl:
                      (" (all covered by the summary)" if built.hidden else ""))))
         if self.cfg.auto_compact:
             print(dim(f"auto-compaction at {round(self.cfg.compact_at * 100)}% · estimate"
-                      f" {self.est.chars_per_token:.1f} chars/token"))
+                      f" {self.generation.est.chars_per_token:.1f} chars/token"))
 
     def cmd_compact(self, arg):
         """/compact: compact the current chat now, in the background.
@@ -1565,7 +1481,7 @@ class Repl:
                 return
             upto = chat["summary_upto_id"]
             if not chat["summary"]:
-                built = build(self.cfg, self.db, self.chat_id, self.client.n_ctx(), self.est)
+                built = self.generation.context(self.chat_id)
                 msgs = self.db.messages(self.chat_id)
                 upto = msgs[built.hidden - 1]["id"] if built.hidden else 0
             self.db.set_summary(self.chat_id, text.strip(), upto)

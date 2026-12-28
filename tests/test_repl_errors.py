@@ -3,8 +3,7 @@
 from __future__ import annotations
 
 import pytest
-
-from amoeba.repl import Repl
+from conftest import headless_repl
 
 
 class FakeSession:
@@ -65,18 +64,19 @@ class FakeDB:
         return self.count
 
 
-def make_repl(inputs):
+def make_repl(inputs, db=None, chat_id=1):
     """Create a Repl with a fake session and database and only /file and /quit.
 
     Args:
         inputs: The inputs the session gives.
+        db: Storage for commands, or None to only count messages.
+        chat_id: Active chat number.
 
     Returns:
         The Repl.
     """
-    r = Repl.__new__(Repl)                   # no terminal, server or real database needed
-    r.session, r.db, r.chat_id = FakeSession(inputs), FakeDB(), 1
-    r.pending, r.next_default, r.bg, r.suggestion_count = [], "", None, 0
+    r = headless_repl(db if db is not None else FakeDB(), chat_id)
+    r.session, r.suggestion_count = FakeSession(inputs), 0
     r.banner = lambda: None
     r.commands = {"file": r.cmd_file, "quit": r.cmd_quit}
     return r
@@ -225,9 +225,9 @@ def test_image_and_export_paths_are_cleaned(capsys, tmp_path, monkeypatch):
     from amoeba.db import DB
     monkeypatch.chdir(tmp_path)
     (tmp_path / f"note{ESC}.txt").write_text("text, not an image")
-    r = make_repl([f"/image 'note{ESC}.txt'", f"/export jsonl 'out{ESC}.jsonl'", "/quit"])
-    r.db = DB(tmp_path / "chat.db")
-    r.chat_id = r.db.create_chat("t")
+    db = DB(tmp_path / "chat.db")
+    inputs = [f"/image 'note{ESC}.txt'", f"/export jsonl 'out{ESC}.jsonl'", "/quit"]
+    r = make_repl(inputs, db, db.create_chat("t"))
     r.commands.update(image=r.cmd_image, export=r.cmd_export)
     r.run()
     out = capsys.readouterr().out

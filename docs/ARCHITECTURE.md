@@ -18,7 +18,8 @@ here.
 
 ## Modules
 
-Arrows point from a module to the modules it calls. `config.py` (the settings) and
+Arrows between modules show direct imports. `tests/test_architecture.py` compares
+these arrows with the source in both directions. `config.py` (the settings) and
 `private.py` (user-only files) are used almost everywhere, so their arrows are left out.
 
 ```mermaid
@@ -29,11 +30,14 @@ flowchart TD
     disk[("files on disk<br/>and the clipboard")]
 
     subgraph entry["Entry points"]
+        __main__["__main__.py<br/>python -m amoeba"]
         cli["cli.py<br/>command line: chat, list, search,<br/>import, export, backup, config"]
         repl["repl.py<br/>the chat loop and its /commands"]
     end
 
     subgraph core["Chat logic"]
+        lifecycle["lifecycle.py<br/>chat selection, drafts,<br/>user messages and undo"]
+        generation["generation.py<br/>model requests, replies,<br/>retry and token accounting"]
         context["context.py<br/>stored chat → the prompt to send,<br/>fits it into the context window"]
         compaction["compaction.py<br/>summarizes older messages,<br/>suggests memories"]
         attachments["attachments.py<br/>files, PDFs, images → attachments"]
@@ -59,12 +63,21 @@ flowchart TD
 
     user <--> repl
     user --> cli
+    __main__ --> cli
     cli --> repl
     cli --> client
     cli --> db
     cli --> exporters
     cli --> importers
     cli --> wrap
+    repl --> lifecycle
+    repl --> generation
+    lifecycle --> db
+    lifecycle --> attachments
+    lifecycle --> wrap
+    generation --> context
+    generation --> db
+    generation --> client
     repl --> context
     repl --> compaction
     repl --> attachments
@@ -97,7 +110,9 @@ flowchart TD
 |---|---|---|
 | `__main__.py` | Lets `python -m amoeba` run the command line. | |
 | `cli.py` | Parses the command line. Runs `list`, `search`, `import`, `export`, `backup` and `config` itself; everything else starts the chat loop. | `cli.main` |
-| `repl.py` | The interactive chat: the prompt (prompt_toolkit), every /command, sending messages, streaming replies, starting and reporting background compaction, Up-arrow history. The largest module. | `repl.Repl.run`, `repl.Repl.send`, `repl.Repl.generate`, `repl.Repl.dispatch` |
+| `repl.py` | Reads commands, confirms actions, manages input history, renders stream events and runs background work. | `repl.Repl.run`, `repl.Repl.send`, `repl.Repl.dispatch`, `repl.Repl.stream` |
+| `lifecycle.py` | Owns the active chat and draft. Saves user messages with attachments, finds retry targets and recovers input for undo. | `lifecycle.ChatLifecycle`, `lifecycle.ChatLifecycle.append`, `lifecycle.ChatLifecycle.undo` |
+| `generation.py` | Builds prompts, collects streamed output, stores assistant replies, calibrates token estimates and recommends compaction. | `generation.GenerationService.generate`, `generation.GenerationService.ask_side_question`, `generation.collect_stream` |
 | `context.py` | Turns a stored chat into the messages sent to the model: system prompt + memories + summary, then the recent messages. Estimates tokens and decides where the verbatim part starts. | `context.build`, `context.Estimator` |
 | `compaction.py` | Asks the model to summarize older messages, stores the summary, moves the start of what is sent forward, and queues memory suggestions. | `compaction.run`, `compaction.warm_cache` |
 | `attachments.py` | Loads files, PDFs (pypdf) and images (from disk, or the clipboard via wl-paste or xclip), deciding what a file is by its bytes. | `attachments.from_path`, `attachments.from_clipboard` |
@@ -130,7 +145,7 @@ flowchart TD
 ```
 
 `amoeba` and `amoeba new` start on a new chat that isn't saved: nothing about it is in the
-database until its first message is sent (`repl.Repl.save_new_chat`). `amoeba open` and
+database until its first message is sent (`lifecycle.ChatLifecycle.append`). `amoeba open` and
 `/open` go to a saved chat.
 
 ## Sending a message
@@ -145,6 +160,8 @@ sequenceDiagram
     actor You
     participant Repl as repl.py<br/>Repl
     participant Att as attachments.py
+    participant Chats as lifecycle.py
+    participant Gen as generation.py
     participant DB as db.py
     participant Ctx as context.py
     participant Client as client.py
@@ -157,32 +174,37 @@ sequenceDiagram
         Repl->>You: list the files and ask before sending them
     end
     Repl->>Repl: wait_background(): wait for a running compaction
-    opt new chat
-        Repl->>DB: create_chat() (save_new_chat)
-    end
-    Repl->>DB: add_message(user), link the typed input, add_attachment()
-    opt the chat has no title
-        Repl->>DB: update_chat(): title from the message's first line
-    end
-    Repl->>Repl: generate()
-    Repl->>Ctx: build()
+    Repl->>Chats: append(text, attachments)
+    Chats->>DB: save chat if new, user message, attachments and automatic title together
+    Chats-->>Repl: message id
+    Repl->>DB: save draft history and link the typed input
+    Repl->>Gen: generate(chat_id)
+    Gen->>Ctx: build()
     Ctx->>DB: read the chat, memories, messages, attachments
     opt the messages don't fit
         Ctx->>DB: move context_start_id forward
     end
-    Ctx-->>Repl: Built: messages, budget, gap, notes
-    Repl->>Client: stream_chat(messages)
+    Ctx-->>Gen: messages, budget, gap, notes
+    Gen-->>Repl: report_context() for warnings
+    Gen->>Client: stream_chat(messages) via collect_stream()
     Client->>Server: POST /v1/chat/completions (stream, cache_prompt)
     loop as the reply streams in
         Server-->>Client: events
-        Client-->>Repl: progress / reasoning / content
+        Client-->>Gen: progress / reasoning / content
+        Gen-->>Repl: forward event for display
         Repl->>You: status line, or rendered and wrapped text
     end
-    Client-->>Repl: done (timings, usage, finish_reason)
-    Repl->>DB: add_message(assistant, reasoning, model, meta), if anything came
-    Repl->>Ctx: Estimator.calibrate() from the real token count
-    Repl->>Repl: maybe_compact(): start a background compaction if needed
+    Client-->>Gen: done (timings, usage, finish_reason)
+    Gen->>DB: add_message(assistant, reasoning, model, meta), if anything came
+    Gen->>Ctx: Estimator.calibrate() from the real token count
+    Gen-->>Repl: reply, retry outcome and reason to compact, if any
+    Repl->>Repl: start_background() if needed
 ```
+
+The services can run without a terminal. `tests/test_lifecycle.py` checks draft selection
+and rollback. `tests/test_generation.py` checks streaming, metadata, token accounting
+and side questions. The interactive path passes `repl.Repl.stream` to the generation
+service to display events as `generation.collect_stream` receives them.
 
 What happens when it goes wrong:
 
@@ -259,10 +281,10 @@ byte-for-byte unchanged, which is what keeps llama-server's cache working.
 
 ## Background compaction
 
-After a reply, `repl.Repl.maybe_compact` starts a compaction when `auto_compact` is on, none
-is running, and there is a gap or the prompt and reply used `compact_at` (default 85%) of
-the budget. `/compact` starts one by
-hand.
+After a reply, `generation.GenerationService.generate` recommends compaction when
+`auto_compact` is on and there is a gap or the prompt and reply used `compact_at`
+(default 85%) of the budget. `repl.Repl.generate` starts the worker if none is running.
+`/compact` starts one by hand.
 
 ```mermaid
 sequenceDiagram
@@ -318,7 +340,8 @@ sequenceDiagram
 
 ```mermaid
 flowchart LR
-    server["client.Client.stream_chat<br/>content pieces"] --> md["markdown.Renderer.feed<br/>Markdown → ANSI,<br/>safe() on text,<br/>reveal() in code"]
+    client["client.Client.stream_chat"] --> server["generation.collect_stream<br/>content events to repl.Repl.stream"]
+    server --> md["markdown.Renderer.feed<br/>Markdown → ANSI,<br/>safe() on text,<br/>reveal() in code"]
     md --> wr["wrap.Wrapper.feed<br/>word wrap and margins,<br/>code lines left as is"]
     wr --> out(["terminal"])
     server -. "render_markdown = false" .-> safe["wrap.safe"] --> wr
@@ -464,7 +487,7 @@ erDiagram
 | A message hangs on "waiting for compaction" | `repl.Repl.wait_background` waits for the background thread; Ctrl+C cancels it. | `test_send_waits.py` |
 | A command fails with "/x failed: …" | The `cmd_` method for that command in `repl.py`; the error is caught in `repl.Repl.run`. | `test_repl_errors.py` |
 | Up-arrow shows the wrong things | `repl.ChatHistory` and the `input_history` table. | `test_input_history.py` |
-| A new chat isn't saved, or an empty one is | `repl.Repl.save_new_chat`, `repl.Repl.not_saved`. | `test_unsaved_chat.py` |
+| A new chat isn't saved, or an empty one is | `lifecycle.ChatLifecycle.append`, `repl.Repl.not_saved`. | `test_unsaved_chat.py` |
 | An import skips chats or parts | The counts and notes it prints come from `importers.parse_chat` and `importers.import_chats`. | `test_import_chats.py`, `test_import_memories.py` |
 | An export won't write, or asks to replace files | `exporters.output_paths`, `cli._may_write`, `repl.confirm_replace`; symbolic links are refused by `private.refuse_link`. | `test_export_overwrite.py` |
 | "database is locked", or opening is slow once | `db.DB` waits up to 30 seconds for another connection (another amoeba, or a background compaction) to finish writing. A one-time scrub after an upgrade rewrites the file (`db.DB._scrub`); if another amoeba has it open, the scrub is tried again next time. | `test_db.py` |

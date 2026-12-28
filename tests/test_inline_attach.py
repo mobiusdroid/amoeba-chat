@@ -5,6 +5,7 @@ from __future__ import annotations
 import builtins
 
 import pytest
+from conftest import headless_repl
 
 from amoeba.repl import ask_yes, collect_inline
 
@@ -111,35 +112,20 @@ def test_declining_sends_nothing_and_restores_the_input(files, monkeypatch, caps
 
 
 @pytest.mark.parametrize("answer", ["y", "yes", "Y"])
-def test_only_yes_sends_the_files(files, monkeypatch, answer):
-    """A yes sends the message with its files."""
-    from amoeba.repl import Repl
-    r = Repl.__new__(Repl)
-    r.pending, r.next_default, r.chat_id, r.bg = [], "", 1, None
-    sent = []
+def test_only_yes_sends_the_files(files, monkeypatch, answer, db):
+    """A yes sends the message with its files.
 
-    class Stop(Exception):
-        """Raised where the message would be saved, to end the test there."""
-
-    class FakeDB:                            # stop right where the message would be saved
-        """A database that records the message and stops."""
-
-        def add_message(self, *a):
-            """Record the message, then stop.
-
-            Args:
-                *a: DB.add_message's arguments.
-
-            Raises:
-                Stop: Always.
-            """
-            sent.append(a)
-            raise Stop
-
-    r.db = FakeDB()
-    r.client = type("C", (), {"vision": lambda self: True})()
+    Args:
+        files: Working directory with sample attachments.
+        monkeypatch: Replaces the confirmation prompt.
+        answer: Confirmation text.
+        db: Temporary storage for the sent files.
+    """
+    r = headless_repl(db, db.create_chat())
+    r.generate = lambda: None
     asked = []
     monkeypatch.setattr(builtins, "input", lambda q: asked.append(q) or answer)
-    with pytest.raises(Stop):
-        r.send("look @notes.txt")
+    r.send("look @notes.txt")
+    sent = db.messages(r.chat_id)
+    assert db.attachments_for_chat(r.chat_id)[sent[0]["id"]][0]["name"] == "notes.txt"
     assert len(sent) == 1 and "[y/N]" in asked[0]

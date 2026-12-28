@@ -6,11 +6,12 @@ from __future__ import annotations
 import asyncio
 
 import pytest
+from conftest import headless_repl
 
 from amoeba import repl
 from amoeba.config import Config
 from amoeba.db import DB
-from amoeba.repl import ChatHistory, Repl, chat_history
+from amoeba.repl import ChatHistory, chat_history
 
 
 def loaded(h: ChatHistory) -> list[str]:
@@ -90,8 +91,8 @@ def test_undo_deletes_the_input_that_sent_the_message(db):
     h = ChatHistory(db, chat)
     typed(h, "/system be brief", "my question")
     h.link("my question", db.add_message(chat, "user", "my question"))
-    r = Repl.__new__(Repl)
-    r.db, r.chat_id, r.pending, r.next_default, r.history = db, chat, [], "", h
+    r = headless_repl(db, chat)
+    r.history = h
     r.cmd_undo("")
     assert r.next_default == "my question"            # back in the prompt, not in Up-arrow
     assert loaded(h) == ["/system be brief"]
@@ -161,8 +162,7 @@ def test_the_old_history_file_is_left_alone_and_mentioned(db, tmp_path, capsys):
                 {}.
             """
             return {}
-    r = Repl.__new__(Repl)
-    r.cfg, r.db, r.client, r.chat_id, r.markdown = cfg, db, Client(), chat, False
+    r = headless_repl(db, chat, cfg, Client())
     r.banner()
     out = capsys.readouterr().out
     assert old.read_text() == "+old secret\n"
@@ -234,12 +234,8 @@ def test_sending_links_the_input_so_undo_removes_it(db, cfg, fake_client):
             """
             return None
 
-    from amoeba.context import Estimator
     chat = db.create_chat("t")
-    r = Repl.__new__(Repl)
-    r.cfg, r.db, r.client, r.chat_id = cfg, db, Client("a reply"), chat
-    r.est, r.markdown, r.pending, r.next_default, r.bg = Estimator(), False, [], "", None
-    r.history = ChatHistory(db, chat)
+    r = headless_repl(db, chat, cfg, Client("a reply"))
     typed(r.history, "//slash text \n")
     r.send("/slash text", typed="//slash text")
     assert [m["content"] for m in db.messages(chat)] == ["/slash text", "a reply"]
@@ -251,8 +247,7 @@ def test_sending_links_the_input_so_undo_removes_it(db, cfg, fake_client):
 def test_switching_chats_in_the_repl_switches_the_history(db, cfg, capsys):
     """/open switches the Up-arrow history to the opened chat."""
     a, b = db.create_chat("a"), db.create_chat("b")
-    r = Repl.__new__(Repl)
-    r.cfg, r.db, r.chat_id, r.markdown, r.history = cfg, db, a, False, ChatHistory(db, a)
+    r = headless_repl(db, a, cfg)
     typed(r.history, "in a")
     assert loaded(r.history) == ["in a"]
     r.cmd_open(str(b))

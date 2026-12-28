@@ -10,7 +10,7 @@ from datetime import datetime
 
 import pytest
 
-from conftest import PNG
+from conftest import PNG, headless_repl
 
 from amoeba import cli, exporters, importers
 from amoeba.attachments import render_text
@@ -473,9 +473,7 @@ def test_a_date_that_cannot_be_shown_breaks_nothing(tmp_path, capsys):
                      "-o", str(tmp_path / "md")]) == 0
     assert "_Created ? · updated ?_" in next((tmp_path / "md").glob("*.md")).read_text()
 
-    from amoeba.repl import Repl
-    r = Repl.__new__(Repl)
-    r.db, r.chat_id, r.markdown = DB(tmp_path / "data" / "chat.db"), cid, False
+    r = headless_repl(DB(tmp_path / "data" / "chat.db"), cid)
     r.print_messages(r.db.messages(cid))
     assert "you ?" in capsys.readouterr().out
 

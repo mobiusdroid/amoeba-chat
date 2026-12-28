@@ -127,3 +127,28 @@ def fake_client():
         FakeClient.
     """
     return FakeClient
+
+
+def headless_repl(db, chat_id, cfg=None, client=None):
+    """Set up chat services for command tests that do not need a terminal.
+
+    Args:
+        db: Temporary storage or a test double.
+        chat_id: Selected chat number, or None for a draft.
+        cfg: Optional settings.
+        client: Optional scripted model client.
+
+    Returns:
+        A REPL without a prompt session.
+    """
+    from amoeba.generation import GenerationService
+    from amoeba.lifecycle import ChatLifecycle
+    from amoeba.repl import ChatHistory, Repl
+
+    r = Repl.__new__(Repl)
+    r.cfg, r.db, r.client = cfg or Config(), db, client
+    r.chats = ChatLifecycle(db, chat_id)
+    r.generation = GenerationService(r.cfg, db, client)
+    r.history = ChatHistory(db, chat_id, keep=r.cfg.input_history)
+    r.markdown, r.pending, r.next_default, r.bg = False, [], "", None
+    return r

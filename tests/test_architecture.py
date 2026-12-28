@@ -3,6 +3,7 @@ test file and function it names exists."""
 
 from __future__ import annotations
 
+import ast
 import importlib
 import re
 from pathlib import Path
@@ -61,3 +62,32 @@ def test_named_functions_exist(name):
 def test_the_doc_names_code_to_check():
     """The checks above find names in the doc, so a change in its style can't hide them."""
     assert len(FILES) > 20 and len(NAMES) > 50
+
+
+def test_module_diagram_matches_imports():
+    """Check both directions of the module map, including imports inside commands."""
+    diagram = DOC.split("## Modules\n", 1)[1].split("```mermaid", 1)[1].split("```", 1)[0]
+    nodes = re.findall(r'^\s*(\w+)\["(\w+)\.py', diagram, re.M)
+    assert set(nodes) == {(name, name) for name in MODULES}
+    arrows = {(a, b) for a, b in re.findall(r"^\s*(\w+) --> (\w+)", diagram, re.M)
+              if a in MODULES and b in MODULES}
+    imports = set()
+    for name in MODULES:
+        tree = ast.parse((SRC / f"{name}.py").read_text())
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                paths = [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom):
+                base = node.module or ""
+                if node.level:
+                    base = f"amoeba.{base}".rstrip(".")
+                paths = [f"{base}.{alias.name}" for alias in node.names]
+            else:
+                continue
+            for path in paths:
+                if path.startswith("amoeba."):
+                    target = path.split(".")[1]
+                    if target in MODULES and target not in {"config", "private"}:
+                        imports.add((name, target))
+    assert arrows == imports
+    assert not ({("generation", "repl"), ("lifecycle", "repl")} & imports)
