@@ -180,6 +180,8 @@ def _ask(client: Client, messages: list[dict], max_tokens: int, cancel: threadin
         RuntimeError: The request failed.
     """
     text = []
+    if cancel is not None and cancel.is_set():
+        raise Cancelled
     try:
         for kind, val in client.stream_chat(messages, max_tokens=max_tokens):
             if cancel is not None and cancel.is_set():
@@ -225,42 +227,35 @@ def run(cfg: Config, db: DB, client: Client, chat_id: int, est: Estimator, n_ctx
     suggestions: list[str] = []
     saved_parts = 0
     try:
-        chat = db.get_chat(chat_id)
-        items = chat_items(db, chat_id, est, cfg.images_kept)
-        if not items:
-            return Result(False, "nothing to compact yet")
-
         # Summarize any gap (older messages neither summarized nor sent). If the gap and
         # the recent messages fit in one request, do it all in a single pass (reading is
         # much cheaper than writing a second summary); otherwise go chunk by chunk.
-        full_done = False
         for _ in range(50):
             chat = db.get_chat(chat_id)
             items = chat_items(db, chat_id, est, cfg.images_kept)
+            if not items:
+                return Result(False, "nothing to compact yet")
             start = start_index(chat, items)
             upto = chat["summary_upto_id"] or 0
             gap = [it for it in items[:start] if it.msg["id"] > upto]
             if not gap:
-                # build() may still trim if the current context overflows; re-check after it.
+                # The summary instruction and output reserve can create a temporary gap
+                # even when the ordinary chat prompt fits.
                 built = build(cfg, db, chat_id, n_ctx, est, extra_user=instruction,
-                              budget=request_budget)
+                              budget=request_budget, persist_start=False)
+                start = built.start
                 if built.gap == 0:
+                    final_messages = built.messages
                     break
-                continue
+                gap = [it for it in items[:start] if it.msg["id"] > upto]
             sys_text = system_text(cfg, chat, db.memories(chat_id))
             first = items.index(gap[0])
             sys_msgs = [{"role": "system", "content": sys_text}] if sys_text else []
             whole = est.tokens(sys_text) + est.tokens(instruction) + sum(it.cost for it in items[first:])
             if whole <= request_budget:
-                msgs = sys_msgs + merge_same_role([it.payload for it in items[first:]]
-                                                  + [{"role": "user", "content": instruction}])
-                text = _ask(client, msgs, max_out, cancel, progress, "compacting")
-                summary, mems = parse(text)
-                if not summary:
-                    return Result(False, "the model returned an empty summary; nothing changed")
-                db.set_summary(chat_id, summary, items[-1].msg["id"])
-                suggestions += mems
-                full_done = True
+                final_messages = sys_msgs + merge_same_role(
+                    [it.payload for it in items[first:]] + [{"role": "user", "content": instruction}]
+                )
                 break
             room = request_budget - est.tokens(sys_text) - est.tokens(instruction)
             chunk, used = [], 0
@@ -276,27 +271,27 @@ def run(cfg: Config, db: DB, client: Client, chat_id: int, est: Estimator, n_ctx
             text = _ask(client, msgs, max_out, cancel, progress,
                         f"summarizing older messages ({left:,} more after this part)")
             summary, mems = parse(text)
+            if cancel is not None and cancel.is_set():
+                raise Cancelled
             if not summary:
-                return Result(False, "the model returned an empty summary; nothing changed")
+                return Result(False, "the model returned an empty summary; nothing more changed")
             db.set_summary(chat_id, summary, chunk[-1].msg["id"])
             saved_parts += 1
             suggestions += mems
         else:
             return Result(False, "compaction did not converge; nothing more changed")
 
-        items = chat_items(db, chat_id, est, cfg.images_kept)
-        if not full_done:
-            text = _ask(client, built.messages, max_out, cancel, progress, "compacting")
-            summary, mems = parse(text)
-            if not summary:
-                return Result(False, "the model returned an empty summary; nothing changed")
+        text = _ask(client, final_messages, max_out, cancel, progress, "compacting")
+        summary, mems = parse(text)
+        if cancel is not None and cancel.is_set():
+            raise Cancelled
+        if not summary:
+            return Result(False, "the model returned an empty summary; nothing more changed")
+        new_start = tail_start(items, int(budget * cfg.compact_keep), start)
+        with db.transaction():
             db.set_summary(chat_id, summary, items[-1].msg["id"])
-            suggestions += mems
-
-        chat = db.get_chat(chat_id)
-        current = start_index(chat, items)
-        new_start = tail_start(items, int(budget * cfg.compact_keep), current)
-        db.update_chat(chat_id, context_start_id=items[new_start].msg["id"])
+            db.update_chat(chat_id, context_start_id=items[new_start].msg["id"])
+        suggestions += mems
 
         known = {m["content"].strip().lower() for m in db.memories(all_chats=True)}
         known |= {s["content"].strip().lower() for s in db.suggestions()}
@@ -334,7 +329,7 @@ def warm_cache(cfg: Config, db: DB, client: Client, chat_id: int, est: Estimator
         progress: Called with status lines while the prompt is read.
         cancel: An event that stops the request when set, or None.
     """
-    built = build(cfg, db, chat_id, n_ctx, est)
+    built = build(cfg, db, chat_id, n_ctx, est, persist_start=False)
     try:
         for kind, val in client.stream_chat(built.messages, max_tokens=1):
             if cancel is not None and cancel.is_set():

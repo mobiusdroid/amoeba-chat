@@ -271,13 +271,12 @@ sequenceDiagram
     Worker->>Comp: run()
     loop while there is a gap
         Comp->>Server: summary + the next part of the gap (all of it and the rest, if it fits)
-        Comp->>DB: set_summary(), up to the last message covered
+        Comp->>DB: save each completed partial summary without moving context_start_id
     end
     opt the gap pass didn't cover everything
         Comp->>Server: the prompt as sent now + the instruction (cached by the server)
-        Comp->>DB: set_summary(), up to the last message
     end
-    Comp->>DB: move context_start_id forward, keeping compact_keep of the budget
+    Comp->>DB: save final summary and context_start_id in one transaction
     Comp->>DB: add_suggestion() for new memory suggestions
     opt it worked and wasn't cancelled
         Worker->>Comp: warm_cache(): send the next prompt with a 1-token reply
@@ -292,6 +291,10 @@ sequenceDiagram
   client aren't shared across threads.
 - A message waits for the compaction (`repl.Repl.wait_background`), so it isn't stored
   halfway through and the two don't compete for the server.
+- Compaction and cache preparation use `context.build` with `persist_start=False`.
+  The smaller budget for a summary request only affects that request. Cancelling leaves
+  the saved start unchanged. If the full history fits, a partial summary takes no space
+  in the next prompt.
 - The model's reply is split into the summary and NEW MEMORIES by `compaction.parse`, which
   runs in linear time on any reply (`test_linear_parsing.py`).
 - `compaction.run` reports failures and cancelling in its `compaction.Result` (server

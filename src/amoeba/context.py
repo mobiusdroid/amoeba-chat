@@ -334,7 +334,7 @@ class Built:
 
 def build(cfg: Config, db: DB, chat_id: int, n_ctx: int, est: Estimator,
           extra_user: str | None = None, budget: int | None = None, *,
-          omit_id: int | None = None) -> Built:
+          omit_id: int | None = None, persist_start: bool = True) -> Built:
     """Assemble the prompt for the next request.
 
     If the history no longer fits the budget, the start jumps forward and is saved to the
@@ -349,32 +349,37 @@ def build(cfg: Config, db: DB, chat_id: int, n_ctx: int, est: Estimator,
         extra_user: A user message to append at the end without storing it, or None.
         budget: Overrides the usual prompt budget (compaction knows its own output size).
         omit_id: The reply to exclude from the prompt while retrying.
+        persist_start: Save a trimmed start for later turns. Compaction previews its
+            smaller request budget without changing the chat's normal prompt.
 
     Returns:
         The prompt with its size and the numbers behind it.
     """
     chat = db.get_chat(chat_id)
-    sys_text = system_text(cfg, chat, db.memories(chat_id))
+    memories = db.memories(chat_id)
     items = chat_items(db, chat_id, est, cfg.images_kept, omit_id=omit_id)
     limit, reserve, default_budget = limits(cfg, n_ctx)
     budget = budget or default_budget
-    sys_cost = est.tokens(sys_text) if sys_text else 0
     extra_cost = est.tokens(extra_user) if extra_user else 0
 
     start = start_index(chat, items)
+    # A saved partial summary must not push otherwise fitting history out of context.
+    sys_text = system_text(cfg, chat, memories, include_summary=start > 0)
+    sys_cost = est.tokens(sys_text) if sys_text else 0
     total = sys_cost + extra_cost + sum(it.cost for it in items[start:])
     dropped = 0
     if total > budget and len(items) > 1:
-        new_start = tail_start(items, int(budget * OVERFLOW_TARGET) - sys_cost - extra_cost, start)
+        trimmed_system = system_text(cfg, chat, memories)
+        trimmed_cost = est.tokens(trimmed_system) if trimmed_system else 0
+        new_start = tail_start(items, int(budget * OVERFLOW_TARGET) - trimmed_cost - extra_cost, start)
         dropped = new_start - start
-        start = new_start
-        total = sys_cost + extra_cost + sum(it.cost for it in items[start:])
-        db.update_chat(chat_id, context_start_id=items[start].msg["id"])
+        if dropped:
+            start = new_start
+            sys_text = trimmed_system
+            total = trimmed_cost + extra_cost + sum(it.cost for it in items[start:])
+            if persist_start:
+                db.update_chat(chat_id, context_start_id=items[start].msg["id"])
 
-    if start == 0 and chat["summary"]:
-        # Everything is sent verbatim, so the summary would only repeat it.
-        sys_text = system_text(cfg, chat, db.memories(chat_id), include_summary=False)
-        total -= sys_cost - (est.tokens(sys_text) if sys_text else 0)
     payload = [{"role": "system", "content": sys_text}] if sys_text else []
     tail = [it.payload for it in items[start:]]
     if extra_user:

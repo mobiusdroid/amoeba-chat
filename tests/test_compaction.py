@@ -205,12 +205,60 @@ def test_large_gap_is_summarized_in_chunks(db):
     assert db.get_chat(chat_id)["summary_upto_id"] == ids[-1]
 
 
-def test_cancel_between_chunks_keeps_finished_parts(db):
-    """Cancelling between chunks keeps the parts already summarized."""
+@pytest.mark.parametrize("outcome", ["cancel", "error", "empty", "success"])
+def test_compaction_overflow_only_moves_start_on_success(db, outcome):
+    """A smaller compaction budget must not silently trim the next chat prompt.
+
+    Args:
+        db: Temporary database.
+        outcome: How the first summary request ends.
+    """
+    cfg = Config(context_limit=1200, reply_reserve=100, summary_words=50)
+    chat_id = db.create_chat()
+    ids = add_turns(db, chat_id, 10, size=110)
+    before = build(cfg, db, chat_id, N_CTX, Estimator())
+    assert before.start == 0
+    snapshot = _snapshot(db, chat_id)
+    cancel = threading.Event()
+
+    def progress(status):
+        """Check the persisted boundary while the server is working.
+
+        Args:
+            status: Progress reported by the compaction worker.
+        """
+        assert db.get_chat(chat_id)["context_start_id"] == 0
+        if outcome == "cancel" and "writing summary" in status:
+            cancel.set()
+
+    reply = {"error": ServerError("offline"), "empty": ""}.get(outcome, REPLY)
+    client = FakeClient(reply, *([REPLY] * 10))
+    result = run(cfg, db, client, chat_id, cancel=cancel, progress=progress)
+    if outcome == "success":
+        assert result.ok and len(client.calls) > 1
+        chat = db.get_chat(chat_id)
+        assert chat["summary_upto_id"] == ids[-1]
+        assert chat["context_start_id"] > ids[0]
+    else:
+        assert not result.ok
+        assert _snapshot(db, chat_id) == snapshot
+        after = build(cfg, db, chat_id, N_CTX, Estimator())
+        assert after.gap == 0 and after.messages == before.messages
+
+
+@pytest.mark.parametrize("existing_gap", [True, False])
+def test_cancel_between_chunks_keeps_finished_parts(db, existing_gap):
+    """Cancelling between chunks keeps the parts already summarized.
+
+    Args:
+        db: Temporary database.
+        existing_gap: Whether history was already trimmed before compaction.
+    """
     cfg = Config(context_limit=1200, reply_reserve=100, summary_words=50)
     chat_id = db.create_chat()
     ids = add_turns(db, chat_id, 12, size=300)
-    db.update_chat(chat_id, context_start_id=ids[-2])
+    original_start = ids[-2] if existing_gap else 0
+    db.update_chat(chat_id, context_start_id=original_start)
     cancel = threading.Event()
 
     class CancelAfterFirst(FakeClient):
@@ -235,6 +283,30 @@ def test_cancel_between_chunks_keeps_finished_parts(db):
     assert not res.ok and "1 part(s)" in res.message
     chat = db.get_chat(chat_id)
     assert chat["summary"] == "part 0" and 0 < chat["summary_upto_id"] < ids[-2]
+    assert chat["context_start_id"] == original_start
+
+
+def test_partial_summary_does_not_displace_verbatim_history(db):
+    """A completed chunk can remain saved without changing a prompt that still fits."""
+    cfg = Config(context_limit=1200, reply_reserve=100, summary_words=50)
+    chat_id = db.create_chat()
+    add_turns(db, chat_id, 10, size=140)
+    before = build(cfg, db, chat_id, N_CTX, Estimator())
+    assert before.start == 0
+    client = FakeClient("summary " * 40, ServerError("offline"))
+    result = run(cfg, db, client, chat_id)
+    assert not result.ok and db.get_chat(chat_id)["summary"]
+    after = build(cfg, db, chat_id, N_CTX, Estimator())
+    assert after.messages == before.messages and after.gap == 0
+
+
+def test_warm_cache_does_not_persist_trimming(db):
+    """Cache preparation cannot move the saved boundary even if the request fails."""
+    cfg = Config(context_limit=1200, reply_reserve=100)
+    chat_id = db.create_chat()
+    add_turns(db, chat_id, 12, size=300)
+    compaction.warm_cache(cfg, db, FakeClient(ServerError("down")), chat_id, Estimator(), N_CTX)
+    assert db.get_chat(chat_id)["context_start_id"] == 0
 
 
 def test_warm_cache_sends_the_next_prompt_with_one_token(db, cfg):
