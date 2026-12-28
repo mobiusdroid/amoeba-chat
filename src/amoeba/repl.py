@@ -31,7 +31,7 @@ from amoeba.context import Built, system_text
 from amoeba.generation import GenerationService, StreamResult, collect_stream
 from amoeba.lifecycle import ChatLifecycle, one_line
 from amoeba.db import DB
-from amoeba.performance import TurnTimer, format_stats
+from amoeba.performance import TurnTimer, format_stats, format_warming
 from amoeba.private import existing
 
 TTY = sys.stdout.isatty()
@@ -623,6 +623,8 @@ class Repl:
         state = {"chat_id": chat_id, "cancel": cancel, "status": "compacting…",
                  "result": None, "reason": reason}
         n_ctx = self.client.n_ctx()
+        template = self.client.props().get("chat_template") if self.cfg.cache_warming == "auto" else None
+        self.generation.pending_warmup = None
 
         def set_status(text: str):
             """Set the status shown in the prompt.
@@ -644,11 +646,14 @@ class Repl:
                                      progress=set_status, cancel=cancel)
                 state["result"] = res
                 if res.ok and not cancel.is_set():
-                    set_status("preparing next turn…")
-                    compaction.warm_cache(self.cfg, db, client, chat_id, self.generation.est, n_ctx,
-                                          progress=set_status, cancel=cancel)
+                    state["warmup"] = compaction.warm_cache(
+                        self.cfg, db, client, chat_id, self.generation.est, n_ctx,
+                        template=template, progress=set_status, cancel=cancel)
             except Exception as e:  # never let a background failure kill the chat
-                state["result"] = compaction.Result(False, f"compaction failed: {e}")
+                if state["result"] is None:
+                    state["result"] = compaction.Result(False, f"compaction failed: {e}")
+                else:
+                    state["warming_error"] = str(e)
             finally:
                 client.close()
                 db.close()
@@ -693,6 +698,8 @@ class Repl:
         if not self.bg or self.bg["thread"].is_alive():
             return
         res, chat_id = self.bg["result"], self.bg["chat_id"]
+        warmup = self.bg.get("warmup")
+        warming_error = self.bg.get("warming_error")
         self.bg = None
         if res is None:
             return
@@ -700,6 +707,13 @@ class Repl:
         if res.ok:
             print(dim(f"[compacted{where}: the oldest {res.summarized} messages are now sent as a summary;"
                       " /summary to read it]"))
+            if warmup:
+                if warmup.status == "completed" and chat_id == self.chat_id:
+                    self.generation.pending_warmup = warmup
+                if self.cfg.show_stats:
+                    print(dim(f"[{warmup.summary()}]"))
+            if warming_error:
+                print(yellow(f"! cache warming failed: {safe(warming_error)}"))
         else:
             print(yellow(f"! {safe(res.message)}{where}"))
         self.suggestion_count = len(self.db.suggestions())
@@ -917,8 +931,11 @@ class Repl:
         Returns:
             The reply, which isn't printed.
         """
-        return self.generation.ask_side_question(self.chat_id, instruction, stream=self.stream,
-                                                 on_context=self.report_context, **extra)
+        res = self.generation.ask_side_question(self.chat_id, instruction, stream=self.stream,
+                                                on_context=self.report_context, **extra)
+        if self.cfg.show_stats and (report := format_warming(res.client_timings)):
+            print(dim(report))
+        return res
 
     def send(self, text: str, typed: str | None = None):
         """Send a message with its attachments and get the reply.
@@ -992,6 +1009,8 @@ class Repl:
             chat_id: The chat, or None for a new one.
             title: The new chat's title.
         """
+        if chat_id != self.chat_id:
+            self.generation.pending_warmup = None
         self.chats.switch(chat_id, title)
         self.history.switch(chat_id)
         self.show_chat(last=2)
@@ -1107,6 +1126,7 @@ class Repl:
         changed = self.chats.delete(chat["id"])
         print(dim("deleted"))
         if changed:
+            self.generation.pending_warmup = None
             self.history.switch(None)
             self.show_chat(last=2)
 

@@ -12,11 +12,8 @@ export in an open format built on OpenAI's chat format.
 
 ## Why it's fast
 
-- **No hidden model calls.** Nothing runs in the background (titles, tags, follow-up
-  suggestions). The model only works when you send a message or run a command that asks it to.
-- **Prompt caching works.** The prompt is always *system prompt + memories → history →
-  new message*, and the start never changes between turns. llama-server then reuses its
-  KV cache and only processes your new message, not the whole conversation.
+- **Prompt caching.** amoeba keeps the system prompt, memories and history in a stable
+  order so llama-server can reuse the unchanged part of the conversation.
 - **Long chats are compacted, not silently cut.** When a chat nears the context limit,
   the model writes a summary of the conversation and the oldest messages are then sent only
   as that summary (see [Long chats](#long-chats-compaction)). The cut point then stays
@@ -100,6 +97,7 @@ api_key = ""              # needed if llama-server uses --api-key / LLAMA_ARG_AP
 system_prompt = ""        # default system prompt for chats
 context_limit = 0         # 0 = server's context size; lower = faster first turn on long chats
 reply_reserve = 4096      # tokens kept free for the reply (at most 1/4 of the context)
+cache_warming = "auto"    # prepare the next prompt after compaction (auto, always, never)
 auto_compact = true       # summarize older messages automatically when the context fills up
 compact_at = 0.85         # ...after a reply that leaves the context this full
 compact_keep = 0.35       # share of the context kept as word-for-word recent messages
@@ -164,11 +162,12 @@ eventually doesn't fit. amoeba handles this the way Open WebUI's compact feature
 - **In the background:** compaction starts right after the reply is shown, while you read.
   The prompt shows its progress, e.g. `[compacting: writing summary (230 words)] ›`. If you
   send your next message before it's done, the message waits for it. Ctrl+C while waiting
-  cancels the compaction and leaves the chat unchanged.
-- **Cost:** the request reuses the cached conversation, so the time goes into writing the
-  summary (roughly `summary_words` × 1.3 tokens at your generation speed). Afterwards,
-  amoeba processes the new, shorter prompt in the background too, so your next reply
-  starts quickly.
+  cancels the remaining work. A summary already saved stays in place.
+- **Cache warming** sends the shorter prompt with thinking off and a one-token reply
+  limit. The default `cache_warming = "auto"` skips this when prompt caching is off or
+  thinking could change the prompt prefix. Use `"always"` to force warming after a
+  successful compaction or `"never"` to skip it. Stats show how long warming took and
+  how many cached tokens the next request reused, including any already cached.
 - **Memory suggestions:** the same request also asks for lasting facts about you that
   aren't in your memories yet. They're queued, never saved automatically. The prompt shows
   `[2 memory suggestions: /review]`, and `/review` lets you save each one for all chats or

@@ -12,7 +12,7 @@ from amoeba.client import Client, ServerError, thinking_options
 from amoeba.config import Config
 from amoeba.context import Built, Estimator, build, merge_same_role
 from amoeba.db import DB
-from amoeba.performance import TurnTimer
+from amoeba.performance import CacheWarmup, TurnTimer
 
 
 @dataclass
@@ -102,12 +102,26 @@ class GenerationService:
         db: Conversation storage.
         client: Server connection.
         est: Token estimator shared with compaction.
+        pending_warmup: Completed warmup awaiting the next request in this session.
     """
 
     cfg: Config
     db: DB
     client: Client
     est: Estimator = field(default_factory=Estimator)
+    pending_warmup: CacheWarmup | None = None
+
+    def _take_warmup(self, chat_id: int) -> CacheWarmup | None:
+        """Consume a warmup before sending so a failed request cannot leave stale data.
+
+        Args:
+            chat_id: Chat about to make a model request.
+
+        Returns:
+            The previous warmup if it belongs to this chat.
+        """
+        warmup, self.pending_warmup = self.pending_warmup, None
+        return warmup if warmup and warmup.chat_id == chat_id else None
 
     def context(self, chat_id: int, *, omit_id: int | None = None) -> Built:
         """Build a prompt for a saved conversation.
@@ -141,10 +155,13 @@ class GenerationService:
         if on_context:
             on_context(built)
         options = thinking_options(self.cfg, self.db.chat_thinking(chat_id))
+        warmup = self._take_warmup(chat_id)
         res = (stream(built.messages, timer=timer, **options) if stream
                else collect_stream(self.client, built.messages, timer=timer, **options))
         res.client_timings = {**timer.finish(), "context_limit": built.limit,
                               "estimated_prompt_tokens": built.est_tokens}
+        if warmup:
+            res.client_timings.update(warmup.measurements(res.info))
         if replace is not None and (res.error or res.interrupted or not res.text.strip()
                                     or res.info.get("finish_reason") != "stop"):
             return Generation(res, kept_previous=True)
@@ -192,6 +209,9 @@ class GenerationService:
             on_context(built)
         messages = merge_same_role(built.messages + [{"role": "user", "content": instruction}])
         extra.update(thinking_options(self.cfg, "off"))
-        if stream:
-            return stream(messages, show=False, **extra)
-        return collect_stream(self.client, messages, **extra)
+        warmup = self._take_warmup(chat_id)
+        res = (stream(messages, show=False, **extra) if stream
+               else collect_stream(self.client, messages, **extra))
+        if warmup:
+            res.client_timings.update(warmup.measurements(res.info))
+        return res

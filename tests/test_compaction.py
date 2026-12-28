@@ -373,6 +373,7 @@ def test_partial_summary_does_not_displace_verbatim_history(db):
 def test_warm_cache_does_not_persist_trimming(db):
     """Cache preparation cannot move the saved boundary even if the request fails."""
     cfg = Config(context_limit=1200, reply_reserve=100)
+    cfg.cache_warming = "always"
     chat_id = db.create_chat()
     add_turns(db, chat_id, 12, size=300)
     compaction.warm_cache(cfg, db, FakeClient(ServerError("down")), chat_id, Estimator(), N_CTX)
@@ -381,6 +382,7 @@ def test_warm_cache_does_not_persist_trimming(db):
 
 def test_warm_cache_sends_the_next_prompt_with_one_token(db, cfg):
     """warm_cache sends the next turn's exact prompt with a 1-token reply."""
+    cfg.cache_warming = "always"
     chat_id = db.create_chat()
     add_turns(db, chat_id, 2)
     client = FakeClient("x")
@@ -391,6 +393,10 @@ def test_warm_cache_sends_the_next_prompt_with_one_token(db, cfg):
 
 def test_warm_cache_ignores_server_errors(db, cfg):
     """warm_cache ignores server errors."""
+    cfg.cache_warming = "always"
     chat_id = db.create_chat()
     add_turns(db, chat_id, 1)
-    compaction.warm_cache(cfg, db, FakeClient(ServerError("down")), chat_id, Estimator(), N_CTX)
+    client = FakeClient(ServerError("down"))
+    result = compaction.warm_cache(cfg, db, client, chat_id, Estimator(), N_CTX)
+    assert result.status == "failed"
+    assert result.measurements({}) == {}

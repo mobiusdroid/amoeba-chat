@@ -58,6 +58,10 @@ compact_at = 0.85       # compact after a reply once the context is this full (0
 compact_keep = 0.35     # share of the context kept as verbatim recent messages afterwards
 summary_words = 700     # target length of the summary
 
+# After compaction, prepare the shorter prompt with a one-token request.
+# "auto" requires a compatible thinking mode, "always" forces it, "never" skips it.
+cache_warming = "auto"
+
 # Only the most recent message(s) with images send them to the model; older images are
 # replaced by a short note. Each image sent costs ~a minute whenever the server's cache is
 # lost if the vision encoder runs on the CPU (--no-mmproj-offload). 0 = never resend images.
@@ -125,6 +129,7 @@ class Config:
         compact_at: How full the context may get (0-1) before a reply triggers compaction.
         compact_keep: The share of the context kept as word-for-word recent messages.
         summary_words: The target length of a summary.
+        cache_warming: Whether to prepare the compacted prompt (auto, always or never).
         images_kept: How many recent messages with images send them to the model.
         show_stats: Whether to show the timing breakdown after each reply.
         render_markdown: Whether replies are formatted instead of shown as raw Markdown.
@@ -149,6 +154,7 @@ class Config:
     compact_at: float = 0.85
     compact_keep: float = 0.35
     summary_words: int = 700
+    cache_warming: str = "auto"
     images_kept: int = 1
     show_stats: bool = True
     render_markdown: bool = True
@@ -331,6 +337,10 @@ def load(path: str | os.PathLike | None = None) -> Config:
         if key == "data_dir":
             if value:
                 cfg.data_dir = Path(value).expanduser()
+        elif key == "cache_warming":
+            if value not in ("auto", "always", "never"):
+                sys.exit(f"amoeba: invalid cache_warming in {path}: expected auto, always or never")
+            cfg.cache_warming = value
         elif key == "thinking":
             try:
                 cfg.thinking = parse_thinking(value)

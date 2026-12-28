@@ -165,3 +165,11 @@ def test_http_error_bodies(body, expected):
         500, text=body, headers={"content-type": "application/json"}))
     with pytest.raises(ServerError, match="HTTP 500: " + expected.replace("[", r"\[")):
         list(c.stream_chat([]))
+
+
+def test_cached_count_is_optional_and_numeric():
+    """Keep numeric cache hits including zero from nested usage details."""
+    for value, expected in [(0, {"cached_tokens": 0}), (23, {"cached_tokens": 23}), ("23", {})]:
+        usage = {"prompt_tokens": 45, "prompt_tokens_details": {"cached_tokens": value}}
+        c = stream_client(json.dumps({"usage": usage}))
+        assert list(c.stream_chat([]))[-1][1]["usage"] == {"prompt_tokens": 45, **expected}

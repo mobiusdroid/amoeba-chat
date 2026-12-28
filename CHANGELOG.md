@@ -10,6 +10,9 @@ because an older amoeba can't open the database afterwards.
 - Added per-reply timing for compaction waits, server response, first token, first
   visible answer, thinking, answer streaming and total elapsed time. The measurements
   are saved with replies and included in JSONL exports.
+- Added configurable cache warming after compaction (`auto`, `always`, `never`).
+  Timing reports now show warming duration and the next request's cached token count.
+
 ## [0.2.0] - 2026-12-27
 
 ### Added

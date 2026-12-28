@@ -421,5 +421,8 @@ class Client:
                     details = _numbers(raw_usage.get("completion_tokens_details"))
                     if "reasoning_tokens" in details:
                         counts["reasoning_tokens"] = details["reasoning_tokens"]
+                    prompt_details = _numbers(raw_usage.get("prompt_tokens_details"))
+                    if "cached_tokens" in prompt_details:
+                        counts["cached_tokens"] = prompt_details["cached_tokens"]
                     usage = counts or usage
         yield "done", {"timings": timings, "usage": usage, "finish_reason": finish}

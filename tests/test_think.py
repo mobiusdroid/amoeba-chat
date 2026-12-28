@@ -192,6 +192,7 @@ def test_side_questions_compaction_and_warmup(cfg, db, global_mode, chat_mode):
     db.add_message(cid, "user", "question")
     db.add_message(cid, "assistant", "answer")
     cfg.thinking = global_mode
+    cfg.cache_warming = "always"
     r = repl(cfg, db, "title", "no suggestions", "summary", "warm", chat_id=cid)
     r.dispatch(f"/think {chat_mode}")
     r.dispatch("/title")

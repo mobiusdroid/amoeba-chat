@@ -17,6 +17,7 @@ from __future__ import annotations
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from time import monotonic
 
 import httpx
 
@@ -25,6 +26,7 @@ from amoeba.config import Config
 from amoeba.context import (Estimator, build, chat_items, limits, merge_same_role,
                                 start_index, system_text, tail_start)
 from amoeba.db import DB
+from amoeba.performance import CacheWarmup, prompt_tokens
 
 PROMPT = """\
 [Compaction request: pause the conversation and do the following.]
@@ -322,13 +324,38 @@ def run(cfg: Config, db: DB, client: Client, chat_id: int, est: Estimator, n_ctx
         return Result(False, f"compaction failed: {e}")
 
 
-def warm_cache(cfg: Config, db: DB, client: Client, chat_id: int, est: Estimator, n_ctx: int, *,
-               progress: Callable[[str], None] = lambda s: None,
-               cancel: threading.Event | None = None):
-    """Process the new prompt ahead of time so the next reply starts quickly.
+def should_warm_cache(cfg: Config, override: str | None, template: str | None = None) -> bool:
+    """Decide whether a non-thinking warmup is likely to match the next prompt.
 
-    It requests a 1-token reply with thinking disabled. If the next turn uses a different
-    template prefix or warming fails, the server processes the prompt again.
+    Args:
+        cfg: Warming policy, default thinking mode and sampling settings.
+        override: Current chat's thinking override, or None to inherit.
+        template: Server's cached chat template, if advertised.
+
+    Returns:
+        Whether to attempt warming. Auto skips unknown server defaults when thinking
+        could change the rendered prefix.
+    """
+    if cfg.cache_warming != "auto":
+        return cfg.cache_warming == "always"
+    if not cfg.sampling.get("cache_prompt", True):
+        return False
+    options = thinking_options(cfg, override)
+    if options:
+        return not options["chat_template_kwargs"]["enable_thinking"]
+    if cfg.sampling.get("reasoning_effort") in ("none", "off"):
+        return True
+    enabled = cfg.sampling.get("chat_template_kwargs", {}).get("enable_thinking")
+    if enabled is not None:
+        return enabled is False
+    return (isinstance(template, str) and bool(template.strip())
+            and "enable_thinking" not in template and "reasoning_effort" not in template)
+
+
+def warm_cache(cfg: Config, db: DB, client: Client, chat_id: int, est: Estimator, n_ctx: int, *,
+               template: str | None = None, progress: Callable[[str], None] = lambda s: None,
+               cancel: threading.Event | None = None) -> CacheWarmup | None:
+    """Optionally prepare the compacted prompt with a one-token, non-thinking request.
 
     Args:
         cfg: The settings.
@@ -336,17 +363,35 @@ def warm_cache(cfg: Config, db: DB, client: Client, chat_id: int, est: Estimator
         client: The server connection.
         chat_id: The chat.
         est: The token estimator.
-        n_ctx: The server's context size; 0 if unknown.
+        n_ctx: The server's context size, or 0 if unknown.
+        template: Chat template from the session's cached server properties.
         progress: Called with status lines while the prompt is read.
         cancel: An event that stops the request when set, or None.
+
+    Returns:
+        The timed attempt, or None when skipped before starting.
     """
-    built = build(cfg, db, chat_id, n_ctx, est, persist_start=False)
+    if cancel is not None and cancel.is_set():
+        return None
+    if not should_warm_cache(cfg, db.chat_thinking(chat_id), template):
+        return None
+    start = monotonic()
+    status, tokens = "failed", None
     try:
+        progress("preparing next turn…")
+        built = build(cfg, db, chat_id, n_ctx, est, persist_start=False)
         options = thinking_options(cfg, "off")
-        for kind, val in client.stream_chat(built.messages, max_tokens=1, **options):
+        if cancel is not None and cancel.is_set():
+            raise Cancelled
+        for kind, val in client.stream_chat(built.messages, max_tokens=1, cache_prompt=True, **options):
             if cancel is not None and cancel.is_set():
-                return
+                raise Cancelled
             if kind == "progress":
                 progress(f"preparing next turn: {val.get('processed', 0):,}/{val.get('total', 0):,} tokens")
+            elif kind == "done" and val.get("finish_reason") in ("stop", "length"):
+                status, tokens = "completed", prompt_tokens(val)
+    except Cancelled:
+        status = "cancelled"
     except (httpx.HTTPError, ServerError):
-        pass
+        status = "failed"
+    return CacheWarmup(chat_id, round((monotonic() - start) * 1000, 3), status, tokens)

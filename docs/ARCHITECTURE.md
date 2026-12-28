@@ -93,6 +93,7 @@ flowchart TD
     compaction --> context
     compaction --> client
     compaction --> db
+    compaction --> performance
     context --> attachments
     context --> db
     exporters --> attachments
@@ -227,6 +228,12 @@ The clock measures elapsed time, including waits. Its milestones overlap.
 
 - `compaction_wait_ms` counts only time blocked on the previous worker, including cache
   warming. `request_start_ms` is the elapsed time when the streaming request begins.
+- `cache_warming_ms` measures the entire background warmup, including prompt construction.
+  It can overlap the wait and is never added to `total_ms`. When reported,
+  `cache_warming_prompt_tokens` is the full warmup prompt size and `cache_reused_tokens`
+  is the next request's `timings.cache_n` or `usage.prompt_tokens_details.cached_tokens`.
+  The server counts all reused tokens, including any cached before warming. Missing
+  counters stay unknown.
 - `server_wait_ms` runs from that request to the first progress, reasoning, content
   or completion event, or to failure. Without progress events it includes prompt processing.
 - `first_token_ms` marks the first reasoning or content delta. `first_content_ms`
@@ -344,7 +351,7 @@ sequenceDiagram
     end
     Comp->>DB: save final summary and context_start_id in one transaction
     Comp->>DB: add_suggestion() for new memory suggestions
-    opt it worked and wasn't cancelled
+    opt successful, uncancelled and warming enabled
         Worker->>Comp: warm_cache(): send the next prompt with a 1-token reply
     end
     Note over Repl: the prompt shows the status (refreshed every 0.5 s)
@@ -361,6 +368,16 @@ sequenceDiagram
   The smaller budget for a summary request only affects that request. Cancelling leaves
   the saved start unchanged. If the full history fits, a partial summary takes no space
   in the next prompt.
+- `compaction.should_warm_cache` applies the global `cache_warming` setting. In `auto`,
+  prompt caching must be enabled. An explicit thinking mode must be off. With server
+  defaults, warming requires a sampling option disabling thinking or a known template
+  without `enable_thinking` or `reasoning_effort`. The template check is a heuristic.
+  `always` forces the request and `never` skips it. A failed or cancelled warmup leaves
+  the committed summary intact.
+- `repl.Repl.report_background` hands a completed `performance.CacheWarmup` to
+  `generation.GenerationService` for the next request in this chat and session.
+  A side question consumes it without saving a reply. Switching chats or starting
+  another compaction discards it. See `tests/test_cache_warming.py`.
 - For each chunk and the final summary, `compaction._ask` requires a `stop` finish reason.
   A token limit or an unconfirmed finish leaves the last completed summary and its
   coverage intact. The rejected reply contributes no memory suggestions.

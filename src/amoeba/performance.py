@@ -3,7 +3,65 @@
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from time import monotonic
+
+
+def prompt_tokens(info: dict) -> int | None:
+    """Read the full prompt size without treating a missing cache count as zero.
+
+    Args:
+        info: Final server event.
+
+    Returns:
+        Prompt token count if reported, otherwise None.
+    """
+    t = info.get("timings") or {}
+    if "prompt_n" in t and "cache_n" in t:
+        return t["prompt_n"] + t["cache_n"]
+    return (info.get("usage") or {}).get("prompt_tokens")
+
+
+@dataclass(frozen=True)
+class CacheWarmup:
+    """One background attempt, kept in memory until the next model request.
+
+    Attributes:
+        chat_id: Chat whose compacted prompt was prepared.
+        duration_ms: Full elapsed time, independent of any foreground wait.
+        status: Completed, failed or cancelled.
+        tokens: Prompt size reported by the warmup request, when available.
+    """
+
+    chat_id: int
+    duration_ms: float
+    status: str
+    tokens: int | None = None
+
+    def measurements(self, info: dict) -> dict:
+        """Pair a completed warmup with the next request's observed cache use.
+
+        Args:
+            info: Next request's server metadata.
+
+        Returns:
+            Numeric fields for client_timings. Reuse may include preexisting cache.
+        """
+        if self.status != "completed":
+            return {}
+        metrics = {"cache_warming_ms": self.duration_ms}
+        if self.tokens is not None:
+            metrics["cache_warming_prompt_tokens"] = self.tokens
+        cached = (info.get("timings") or {}).get("cache_n")
+        if cached is None:
+            cached = (info.get("usage") or {}).get("cached_tokens")
+        if cached is not None:
+            metrics["cache_reused_tokens"] = cached
+        return metrics
+
+    def summary(self) -> str:
+        """Return a short background status including the full warmup duration."""
+        return f"cache warming {self.status} in {_duration(self.duration_ms)}"
 
 
 class TurnTimer:
@@ -92,6 +150,25 @@ def _duration(ms: float) -> str:
     return f"{ms:.0f}ms" if ms < 1000 else f"{ms / 1000:.1f}s"
 
 
+def format_warming(metrics: dict) -> str:
+    """Show the previous warmup separately from foreground timing.
+
+    Args:
+        metrics: The next request's client measurements.
+
+    Returns:
+        The report line, empty when no warmup preceded the request.
+    """
+    if "cache_warming_ms" not in metrics:
+        return ""
+    duration = _duration(metrics["cache_warming_ms"])
+    size = metrics.get("cache_warming_prompt_tokens")
+    prompt = f" for {size:,} tok" if size is not None else ""
+    reused = metrics.get("cache_reused_tokens")
+    reuse = f"next request reused {reused:,} tok" if reused is not None else "reuse unknown"
+    return f"[cache warming {duration}{prompt} · {reuse}]"
+
+
 def format_stats(metrics: dict, info: dict) -> str:
     """Format client measurements alongside available server counters.
 
@@ -104,9 +181,7 @@ def format_stats(metrics: dict, info: dict) -> str:
     """
     t, usage = info.get("timings") or {}, info.get("usage") or {}
     limit, estimated = metrics["context_limit"], metrics["estimated_prompt_tokens"]
-    prompt = usage.get("prompt_tokens")
-    if "prompt_n" in t and "cache_n" in t:
-        prompt = t["prompt_n"] + t["cache_n"]
+    prompt = prompt_tokens(info)
     size = f"{prompt:,}" if prompt is not None else f"~{estimated:,}"
     context = [f"context {size} / {limit:,} tok"]
     for key, label in (("prompt_n", "new"), ("cache_n", "cached")):
@@ -136,4 +211,7 @@ def format_stats(metrics: dict, info: dict) -> str:
         generation.append(f"{usage['reasoning_tokens']:,} reasoning tok")
     if "predicted_per_second" in t:
         generation.append(f"server {t['predicted_per_second']:.1f} tok/s")
-    return "\n".join("[" + " · ".join(row) + "]" for row in (context, waits, phases, generation) if row)
+    lines = ["[" + " · ".join(row) + "]" for row in (context, waits, phases, generation) if row]
+    if warming := format_warming(metrics):
+        lines.insert(1, warming)
+    return "\n".join(lines)
