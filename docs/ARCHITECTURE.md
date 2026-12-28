@@ -215,9 +215,9 @@ service to display events as `generation.collect_stream` receives them.
 `config.parse_thinking`. The chat override takes precedence over the config.
 With both at default, replies and retries keep the existing sampling and server settings.
 `client.thinking_options` maps explicit modes to `chat_template_kwargs.enable_thinking`
-and numeric budgets to `reasoning_budget_tokens`. Side questions, every compaction chunk
-and cache warming explicitly disable thinking. If thinking changes the template prefix,
-the next reply may need to process the prompt again. `show_reasoning` only affects display.
+and numeric budgets to `reasoning_budget_tokens`. Side questions and every compaction
+chunk disable thinking. Cache warming uses the same thinking options as replies so
+that the rendered prompt prefix can match. `show_reasoning` only affects display.
 See `tests/test_think.py` for the outgoing JSON and precedence checks.
 
 ### Reading the timing report
@@ -368,12 +368,15 @@ sequenceDiagram
   The smaller budget for a summary request only affects that request. Cancelling leaves
   the saved start unchanged. If the full history fits, a partial summary takes no space
   in the next prompt.
-- `compaction.should_warm_cache` applies the global `cache_warming` setting. In `auto`,
-  prompt caching must be enabled. An explicit thinking mode must be off. With server
-  defaults, warming requires a sampling option disabling thinking or a known template
-  without `enable_thinking` or `reasoning_effort`. The template check is a heuristic.
-  `always` forces the request and `never` skips it. A failed or cancelled warmup leaves
-  the committed summary intact.
+- `compaction.should_warm_cache` applies the global `cache_warming` setting. After
+  successful compaction, `auto` warms unless `[sampling]` sets `cache_prompt = false`.
+  `always` forces caching for the warmup and `never` skips it. A failed or cancelled
+  warmup leaves the committed summary intact.
+- Warming requests one completion with `max_tokens = 1`. `client.Client.stream_chat`
+  removes conflicting sampling aliases for explicit limits. Streaming tests with
+  Gemma 4 26B A4B on llama-server b12936 and b13024 reported one generated token
+  with reasoning enabled and budgets of 0, 1 and 256. A six-token control with a
+  budget of 256 emitted reasoning and stopped at six tokens.
 - `repl.Repl.report_background` hands a completed `performance.CacheWarmup` to
   `generation.GenerationService` for the next request in this chat and session.
   A side question consumes it without saving a reply. Switching chats or starting

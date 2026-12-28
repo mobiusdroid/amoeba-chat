@@ -96,7 +96,8 @@ Thinking (saved per chat, applies to replies and retries)
   /think default             follow the global setting again
   Set thinking = "default", "on", "off" or a number like 256 in config.toml
   above [sampling]. "default" keeps the sampling and server settings.
-  /title, /distill, compaction and cache warming always run with thinking off.
+  Cache warming follows the chat's thinking setting with a one-token limit.
+  /title, /distill and compaction always run with thinking off.
   show_reasoning only controls display. Requires a compatible model and server.
 
 Messages
@@ -623,7 +624,6 @@ class Repl:
         state = {"chat_id": chat_id, "cancel": cancel, "status": "compacting…",
                  "result": None, "reason": reason}
         n_ctx = self.client.n_ctx()
-        template = self.client.props().get("chat_template") if self.cfg.cache_warming == "auto" else None
         self.generation.pending_warmup = None
 
         def set_status(text: str):
@@ -648,7 +648,7 @@ class Repl:
                 if res.ok and not cancel.is_set():
                     state["warmup"] = compaction.warm_cache(
                         self.cfg, db, client, chat_id, self.generation.est, n_ctx,
-                        template=template, progress=set_status, cancel=cancel)
+                        progress=set_status, cancel=cancel)
             except Exception as e:  # never let a background failure kill the chat
                 if state["result"] is None:
                     state["result"] = compaction.Result(False, f"compaction failed: {e}")

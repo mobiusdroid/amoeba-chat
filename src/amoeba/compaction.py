@@ -324,38 +324,24 @@ def run(cfg: Config, db: DB, client: Client, chat_id: int, est: Estimator, n_ctx
         return Result(False, f"compaction failed: {e}")
 
 
-def should_warm_cache(cfg: Config, override: str | None, template: str | None = None) -> bool:
-    """Decide whether a non-thinking warmup is likely to match the next prompt.
+def should_warm_cache(cfg: Config) -> bool:
+    """Check whether to warm the prompt after successful compaction.
 
     Args:
-        cfg: Warming policy, default thinking mode and sampling settings.
-        override: Current chat's thinking override, or None to inherit.
-        template: Server's cached chat template, if advertised.
+        cfg: Warming policy and sampling settings.
 
     Returns:
-        Whether to attempt warming. Auto skips unknown server defaults when thinking
-        could change the rendered prefix.
+        True for always, or for auto when prompt caching is enabled.
     """
-    if cfg.cache_warming != "auto":
-        return cfg.cache_warming == "always"
-    if not cfg.sampling.get("cache_prompt", True):
-        return False
-    options = thinking_options(cfg, override)
-    if options:
-        return not options["chat_template_kwargs"]["enable_thinking"]
-    if cfg.sampling.get("reasoning_effort") in ("none", "off"):
-        return True
-    enabled = cfg.sampling.get("chat_template_kwargs", {}).get("enable_thinking")
-    if enabled is not None:
-        return enabled is False
-    return (isinstance(template, str) and bool(template.strip())
-            and "enable_thinking" not in template and "reasoning_effort" not in template)
+    return cfg.cache_warming == "always" or (
+        cfg.cache_warming == "auto" and cfg.sampling.get("cache_prompt", True)
+    )
 
 
 def warm_cache(cfg: Config, db: DB, client: Client, chat_id: int, est: Estimator, n_ctx: int, *,
-               template: str | None = None, progress: Callable[[str], None] = lambda s: None,
+               progress: Callable[[str], None] = lambda s: None,
                cancel: threading.Event | None = None) -> CacheWarmup | None:
-    """Optionally prepare the compacted prompt with a one-token, non-thinking request.
+    """Optionally prepare the compacted prompt with the chat's thinking mode and a one-token limit.
 
     Args:
         cfg: The settings.
@@ -364,7 +350,6 @@ def warm_cache(cfg: Config, db: DB, client: Client, chat_id: int, est: Estimator
         chat_id: The chat.
         est: The token estimator.
         n_ctx: The server's context size, or 0 if unknown.
-        template: Chat template from the session's cached server properties.
         progress: Called with status lines while the prompt is read.
         cancel: An event that stops the request when set, or None.
 
@@ -373,17 +358,17 @@ def warm_cache(cfg: Config, db: DB, client: Client, chat_id: int, est: Estimator
     """
     if cancel is not None and cancel.is_set():
         return None
-    if not should_warm_cache(cfg, db.chat_thinking(chat_id), template):
+    if not should_warm_cache(cfg):
         return None
     start = monotonic()
     status, tokens = "failed", None
     try:
         progress("preparing next turn…")
         built = build(cfg, db, chat_id, n_ctx, est, persist_start=False)
-        options = thinking_options(cfg, "off")
+        options = thinking_options(cfg, db.chat_thinking(chat_id))
         if cancel is not None and cancel.is_set():
             raise Cancelled
-        for kind, val in client.stream_chat(built.messages, max_tokens=1, cache_prompt=True, **options):
+        for kind, val in client.stream_chat(built.messages, max_tokens=1, n=1, cache_prompt=True, **options):
             if cancel is not None and cancel.is_set():
                 raise Cancelled
             if kind == "progress":

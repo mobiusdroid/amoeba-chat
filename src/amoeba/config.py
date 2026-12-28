@@ -58,8 +58,8 @@ compact_at = 0.85       # compact after a reply once the context is this full (0
 compact_keep = 0.35     # share of the context kept as verbatim recent messages afterwards
 summary_words = 700     # target length of the summary
 
-# After compaction, prepare the shorter prompt with a one-token request.
-# "auto" requires a compatible thinking mode, "always" forces it, "never" skips it.
+# After compaction, prepare the shorter prompt with the chat's thinking mode and a one-token limit.
+# "auto" follows cache_prompt, "always" forces it, "never" skips it.
 cache_warming = "auto"
 
 # Only the most recent message(s) with images send them to the model; older images are

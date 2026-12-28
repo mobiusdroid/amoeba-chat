@@ -356,6 +356,12 @@ class Client:
             httpx.HTTPError: The connection failed.
         """
         sampling = self.cfg.sampling.copy()
+        if "max_tokens" in extra:
+            # llama-server can give these aliases precedence over explicit request limits.
+            sampling.pop("n_predict", None)
+            sampling.pop("max_completion_tokens", None)
+        if "n" in extra:
+            sampling.pop("n_cmpl", None)
         enabled = extra.get("chat_template_kwargs", {}).get("enable_thinking")
         if enabled is not None:
             # A stale budget or an effort of "none" would defeat an explicit /think on.

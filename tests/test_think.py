@@ -21,6 +21,7 @@ def test_help_and_draft_status(cfg, db, capsys):
     for option in ("on", "off", "<tokens>", "default"):
         assert f"/think {option}" in help_text
     assert "thinking =" in help_text
+    assert "Cache warming follows" in help_text
     r.dispatch("/think")
     assert "sampling and server" in capsys.readouterr().out
     r.dispatch("/think 256")
@@ -154,9 +155,17 @@ def test_request_overrides_are_isolated(cfg, db):
         cfg.sampling["chat_template_kwargs"].update(enable_thinking=True, reasoning_effort="high")
         r.dispatch("/think 128")
         r.dispatch("/title")
+        cfg.sampling.update(n_predict=20, max_completion_tokens=30, max_tokens=40, n_cmpl=2, n=3)
+        compaction.warm_cache(cfg, db, client, r.chat_id, Estimator(), 8192)
         r.dispatch("/retry")
 
-    on, limited, off, default, title, retry = bodies
+    on, limited, off, default, title, warm, retry = bodies
+    assert warm["max_tokens"] == warm["n"] == 1
+    assert not {"n_predict", "max_completion_tokens", "n_cmpl"} & warm.keys()
+    for key in ("chat_template_kwargs", "reasoning_effort", "reasoning_budget_tokens"):
+        assert warm[key] == retry[key]
+    assert retry["n_predict"] == 20 and retry["max_completion_tokens"] == 30
+    assert retry["n_cmpl"] == 2 and retry["n"] == 3 and retry["max_tokens"] == 40
     assert title["chat_template_kwargs"] == {"enable_thinking": False, "custom": "keep"}
     assert not {"reasoning_effort", "reasoning_budget_tokens", "thinking_budget_tokens"} & title.keys()
     assert retry["chat_template_kwargs"]["enable_thinking"] is True
@@ -178,9 +187,10 @@ def test_request_overrides_are_isolated(cfg, db):
 
 
 @pytest.mark.parametrize("global_mode,chat_mode", [("default", "default"), ("on", "default"),
-                                                    (256, "on"), ("off", "128")])
+                                                    (256, "on"), ("off", "128"),
+                                                    (256, "default"), ("on", "off")])
 def test_side_questions_compaction_and_warmup(cfg, db, global_mode, chat_mode):
-    """Internal operations ignore both modes and retain independent output limits.
+    """Only warming follows the chat's thinking settings among internal operations.
 
     Args:
         cfg: Temporary settings.
@@ -192,7 +202,6 @@ def test_side_questions_compaction_and_warmup(cfg, db, global_mode, chat_mode):
     db.add_message(cid, "user", "question")
     db.add_message(cid, "assistant", "answer")
     cfg.thinking = global_mode
-    cfg.cache_warming = "always"
     r = repl(cfg, db, "title", "no suggestions", "summary", "warm", chat_id=cid)
     r.dispatch(f"/think {chat_mode}")
     r.dispatch("/title")
@@ -201,6 +210,11 @@ def test_side_questions_compaction_and_warmup(cfg, db, global_mode, chat_mode):
     compaction.warm_cache(cfg, db, r.client, cid, Estimator(), 8192)
     assert [call.get("max_tokens") for call in r.client.calls] == [
         32, None, int(cfg.summary_words * 2.2) + 400, 1]
-    for call in r.client.calls:
+    for call in r.client.calls[:-1]:
         assert call["chat_template_kwargs"] == {"enable_thinking": False}
         assert "reasoning_budget_tokens" not in call
+    warm = r.client.calls[-1]
+    r.send("follow up")
+    reply = r.client.calls[-1]
+    for key in ("chat_template_kwargs", "reasoning_budget_tokens"):
+        assert warm.get(key) == reply.get(key)

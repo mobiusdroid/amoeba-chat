@@ -30,45 +30,23 @@ def test_config_modes(tmp_path):
         config.load(path)
 
 
-@pytest.mark.parametrize("thinking, override, template, expected", [
-    ("on", "off", "enable_thinking", True),
-    ("off", "on", None, False),
-    ("off", "512", None, False),
-    (512, None, None, False),
-    ("off", None, None, True),
-    ("default", None, None, False),
-    ("default", None, "{{ enable_thinking }}", False),
-    ("default", None, "{{ reasoning_effort }}", False),
-    ("default", None, "{{ messages }}", True),
+@pytest.mark.parametrize("mode, cache_prompt, expected", [
+    ("auto", None, True), ("auto", True, True), ("auto", False, False),
+    ("always", False, True), ("never", True, False),
 ])
-def test_auto(cfg, thinking, override, template, expected):
-    """Auto follows the effective thinking setting and skips uncertain prefixes.
+def test_warming_policy(cfg, mode, cache_prompt, expected):
+    """Only auto follows the prompt caching flag.
 
     Args:
         cfg: Temporary settings.
-        thinking: Global thinking default.
-        override: Per-chat mode.
-        template: Server template if available.
-        expected: Whether warming should run.
+        mode: Warming policy.
+        cache_prompt: Prompt caching flag, omitted for None.
+        expected: Whether to warm after compaction.
     """
-    cfg.thinking = thinking
-    assert compaction.should_warm_cache(cfg, override, template) is expected
-
-
-def test_sampling_and_forced_modes(cfg):
-    """Explicit policies take precedence over sampling options.
-
-    Args:
-        cfg: Temporary settings.
-    """
-    cfg.sampling = {"chat_template_kwargs": {"enable_thinking": False}}
-    assert compaction.should_warm_cache(cfg, None)
-    cfg.sampling["cache_prompt"] = False
-    assert not compaction.should_warm_cache(cfg, "off")
-    cfg.cache_warming = "always"
-    assert compaction.should_warm_cache(cfg, "on")
-    cfg.cache_warming = "never"
-    assert not compaction.should_warm_cache(cfg, "off")
+    cfg.cache_warming = mode
+    if cache_prompt is not None:
+        cfg.sampling["cache_prompt"] = cache_prompt
+    assert compaction.should_warm_cache(cfg) is expected
 
 
 @pytest.mark.parametrize("show_stats", [True, False])
@@ -96,7 +74,6 @@ def test_background_handoff(cfg, db, monkeypatch, capsys, show_stats):
     monkeypatch.setattr(compaction, "monotonic", Mock(side_effect=[1, 2.5]))
     client = Mock()
     client.n_ctx.return_value = 8192
-    client.props.return_value = {"chat_template": "{{ messages }}"}
     client.model_name.return_value = "test"
     client.stream_chat.return_value = [
         ("content", "answer"), ("done", {"finish_reason": "stop", "timings": {"cache_n": 480}})]
@@ -143,20 +120,19 @@ def test_failed_side_request_consumes_warmup(cfg, db):
 
 
 def test_skipped_and_cancelled_warming(cfg, db):
-    """Skip incompatible chats and discard any measurements for interrupted work.
+    """Skip disabled warming and discard any measurements for interrupted work.
 
     Args:
         cfg: Temporary settings.
         db: Chat database.
     """
     cid = db.create_chat()
-    cfg.thinking = "off"
-    db.set_chat_thinking(cid, "on")
+    cfg.sampling["cache_prompt"] = False
     client = Mock()
     args = (cfg, db, client, cid, Estimator(), 8192)
     assert compaction.warm_cache(*args) is None
     cfg.cache_warming = "never"
-    db.set_chat_thinking(cid, "off")
+    cfg.sampling["cache_prompt"] = True
     assert compaction.warm_cache(*args) is None
     client.stream_chat.assert_not_called()
 

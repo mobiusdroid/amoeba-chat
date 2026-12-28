@@ -34,7 +34,9 @@ export in an open format built on OpenAI's chat format.
 Note, at this time amoeba-chat has only been tested on Ubuntu 26.04.
 
 - Python 3.11+ and [uv](https://docs.astral.sh/uv/)
-- A running `llama-server`. For images, start it with a vision model and its `--mmproj` file.
+- A running `llama-server`. Use **b12936 or newer** for cache warming with reasoning.
+  b12936 is the oldest build tested. For images, start the server with a vision model
+  and its `--mmproj` file.
 - Optional: `wl-clipboard` (Wayland) or `xclip` (X11) to paste images from the clipboard
   and copy replies to it
 
@@ -163,9 +165,9 @@ eventually doesn't fit. amoeba handles this the way Open WebUI's compact feature
   The prompt shows its progress, e.g. `[compacting: writing summary (230 words)] ›`. If you
   send your next message before it's done, the message waits for it. Ctrl+C while waiting
   cancels the remaining work. A summary already saved stays in place.
-- **Cache warming** sends the shorter prompt with thinking off and a one-token reply
-  limit. The default `cache_warming = "auto"` skips this when prompt caching is off or
-  thinking could change the prompt prefix. Use `"always"` to force warming after a
+- **Cache warming** sends the shorter prompt with the chat's thinking settings and a
+  one-token limit, including reasoning. The default `cache_warming = "auto"` warms
+  whenever prompt caching is enabled. Use `"always"` to force warming after a
   successful compaction or `"never"` to skip it. Stats show how long warming took and
   how many cached tokens the next request reused, including any already cached.
 - **Memory suggestions:** the same request also asks for lasting facts about you that
