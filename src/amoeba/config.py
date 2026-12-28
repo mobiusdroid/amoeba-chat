@@ -82,7 +82,7 @@ code_theme = "monokai"
 # history (0 = full width).
 reply_margin = 3
 
-# Print a timing line (prompt/generation speed) after every reply.
+# Show the timing breakdown after each reply. Measurements are saved either way.
 show_stats = true
 
 # Editor for /edit and /memories edit ("" = $VISUAL, $EDITOR, then nano/vi).
@@ -126,7 +126,7 @@ class Config:
         compact_keep: The share of the context kept as word-for-word recent messages.
         summary_words: The target length of a summary.
         images_kept: How many recent messages with images send them to the model.
-        show_stats: Whether a timing line is printed after each reply.
+        show_stats: Whether to show the timing breakdown after each reply.
         render_markdown: Whether replies are formatted instead of shown as raw Markdown.
         code_theme: The Pygments style for code blocks.
         reply_margin: Blank columns left and right of replies and history.

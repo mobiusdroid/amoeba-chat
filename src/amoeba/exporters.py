@@ -253,7 +253,7 @@ def chat_ids_or_all(db: DB, ids: list[int] | None) -> list[int]:
 # documents the format.
 
 JSONL_FORMAT = "amoeba-chat/1"
-_KEPT_META = ("finish_reason", "interrupted", "usage", "timings")
+_KEPT_META = ("finish_reason", "interrupted", "usage", "timings", "client_timings")
 
 
 def _jsonl_message(m, atts) -> tuple[dict, dict]:

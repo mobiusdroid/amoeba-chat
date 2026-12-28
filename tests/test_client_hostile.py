@@ -131,6 +131,15 @@ def test_stream_progress_keeps_numbers():
     assert list(c.stream_chat([]))[0] == ("progress", {"processed": 10, "total": 20})
 
 
+def test_reasoning_count_is_optional_and_numeric():
+    """Only a numeric reasoning count is retained from nested completion details."""
+    for value, expected in [(23, {"reasoning_tokens": 23}), ("23", {}), (True, {}), (None, {})]:
+        details = {"reasoning_tokens": value, "other": 7}
+        usage = {"completion_tokens": 45, "completion_tokens_details": details}
+        c = stream_client(json.dumps({"usage": usage}))
+        assert list(c.stream_chat([]))[-1][1]["usage"] == {"completion_tokens": 45, **expected}
+
+
 @pytest.mark.parametrize("err, expected", [
     ('{"message": "context too long"}', "context too long"),
     ('{"message": 5}', '{"message": 5}'),

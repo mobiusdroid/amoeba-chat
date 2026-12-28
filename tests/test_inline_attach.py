@@ -122,7 +122,7 @@ def test_only_yes_sends_the_files(files, monkeypatch, answer, db):
         db: Temporary storage for the sent files.
     """
     r = headless_repl(db, db.create_chat())
-    r.generate = lambda: None
+    r.generate = lambda **kwargs: None
     asked = []
     monkeypatch.setattr(builtins, "input", lambda q: asked.append(q) or answer)
     r.send("look @notes.txt")

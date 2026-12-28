@@ -14,7 +14,7 @@ from conftest import PNG, headless_repl
 
 from amoeba import cli, exporters, importers
 from amoeba.attachments import render_text
-from amoeba.db import DB
+from amoeba.db import DB, load_meta
 
 ESC = "\x1b"
 
@@ -47,7 +47,8 @@ def full_chat(db):
     db.add_message(chat, "assistant", "hi", model="gemma-3", reasoning="greet back",
                    created_at=1_700_000_002, touch=False,
                    meta={"finish_reason": "stop", "usage": {"completion_tokens": 1},
-                         "interrupted": True, "timings": {"predicted_n": 1}})
+                         "interrupted": True, "timings": {"predicted_n": 1},
+                         "client_timings": {"first_token_ms": 150.5, "total_ms": 220}})
     mid = db.add_message(chat, "user", "see attached", created_at=1_700_000_003, touch=False)
     db.add_attachment(mid, "text", "notes.txt", "text/plain", text="file text\n```\ncode\n```")
     db.add_attachment(mid, "text", "empty.txt", "text/plain", text="")
@@ -131,6 +132,7 @@ def test_round_trip_keeps_what_amoeba_uses(tmp_path):
     assert row["system_prompt"] == "Be brief." and row["summary"] == "they said hello"
     msgs = b.messages(chat["id"])
     assert row["summary_upto_id"] == msgs[1]["id"]
+    assert load_meta(msgs[1])["client_timings"] == {"first_token_ms": 150.5, "total_ms": 220}
     assert [m["content"] for m in msgs] == ["hello", "hi", "see attached", "", "ok"]
     assert msgs[1]["model"] == "gemma-3" and msgs[3]["reasoning"] == "only thinking"
     atts = b.attachments_for_chat(chat["id"])[msgs[2]["id"]]
@@ -521,7 +523,7 @@ def test_any_json_anywhere_never_crashes(tmp_path):
             "summary_covers_messages", "messages", "message_meta"]
     msg_keys = ["role", "content", "tool_calls"]
     meta_keys = ["id", "created_at", "model", "reasoning", "attachments", "usage", "timings",
-                 "finish_reason", "interrupted"]
+                 "client_timings", "finish_reason", "interrupted"]
     lines = []
     for _ in range(400):
         rec = {k: rng.choice(ODD) for k in keys if rng.random() < 0.6}

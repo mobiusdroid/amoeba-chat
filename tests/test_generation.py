@@ -28,7 +28,9 @@ def test_generate_stores_metadata_and_recommends_compaction(db, cfg, capsys):
     assert service.est.chars_per_token == prompts[0].chars / 1000
     reply = db.messages(cid)[-1]
     assert (reply["content"], reply["reasoning"], reply["model"]) == ("answer", "thought", "model")
-    assert load_meta(reply) == {"finish_reason": "stop", "timings": timings}
+    assert load_meta(reply) == {"finish_reason": "stop", "timings": timings,
+                                "client_timings": outcome.reply.client_timings}
+    assert "first_visible_ms" not in outcome.reply.client_timings
     assert capsys.readouterr().out == ""
 
 

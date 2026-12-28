@@ -12,6 +12,7 @@ from amoeba.client import Client, ServerError, thinking_options
 from amoeba.config import Config
 from amoeba.context import Built, Estimator, build, merge_same_role
 from amoeba.db import DB
+from amoeba.performance import TurnTimer
 
 
 @dataclass
@@ -22,6 +23,7 @@ class StreamResult:
         text: Reply text.
         reasoning: Reasoning text.
         info: Final timings, usage and finish reason.
+        client_timings: Foreground turn measurements and context budget.
         interrupted: Whether the user stopped the reply.
         error: Failure description, if any.
     """
@@ -31,16 +33,19 @@ class StreamResult:
     info: dict = field(default_factory=dict)
     interrupted: bool = False
     error: str | None = None
+    client_timings: dict = field(default_factory=dict)
 
 
 def collect_stream(client: Client, messages: list[dict],
-                   on_event: Callable[[str, object], None] | None = None, **extra) -> StreamResult:
+                   on_event: Callable[[str, object], None] | None = None, *,
+                   timer: TurnTimer | None = None, **extra) -> StreamResult:
     """Collect a response while optionally forwarding events for live display.
 
     Args:
         client: Model server connection.
         messages: Prepared request.
         on_event: Receives each event kind and value.
+        timer: Foreground turn clock, omitted for internal requests.
         **extra: Additional request fields.
 
     Returns:
@@ -48,8 +53,12 @@ def collect_stream(client: Client, messages: list[dict],
     """
     result = StreamResult()
     text, reasoning = [], []
+    if timer:
+        timer.request()
     try:
         for kind, value in client.stream_chat(messages, **extra):
+            if timer:
+                timer.event(kind)
             if kind == "content":
                 text.append(value)
             elif kind == "reasoning":
@@ -62,6 +71,9 @@ def collect_stream(client: Client, messages: list[dict],
         result.interrupted = True
     except (httpx.HTTPError, ServerError) as exc:
         result.error = str(exc) or exc.__class__.__name__
+    finally:
+        if timer:
+            timer.stream_finished()
     result.text, result.reasoning = "".join(text), "".join(reasoning)
     return result
 
@@ -110,30 +122,35 @@ class GenerationService:
         return build(self.cfg, self.db, chat_id, self.client.n_ctx(), self.est, omit_id=omit_id)
 
     def generate(self, chat_id: int, *, replace: Row | None = None,
-                 stream: Callable | None = None, on_context: Callable[[Built], None] | None = None
-                 ) -> Generation:
+                 stream: Callable | None = None, on_context: Callable[[Built], None] | None = None,
+                 timer: TurnTimer | None = None) -> Generation:
         """Request an answer and save it, replacing a previous reply only on success.
 
         Args:
             chat_id: Chat with a pending user question.
             replace: Original assistant row when retrying.
-            stream: Optional streaming adapter returning a StreamResult.
+            stream: Optional streaming adapter accepting the timer and returning a StreamResult.
             on_context: Optional callback for budget warnings before the request.
+            timer: Clock started before any compaction wait, or None to start here.
 
         Returns:
             Response, retry disposition, and any recommendation to compact.
         """
+        timer = timer or TurnTimer()
         built = self.context(chat_id, omit_id=replace["id"] if replace is not None else None)
         if on_context:
             on_context(built)
         options = thinking_options(self.cfg, self.db.chat_thinking(chat_id))
-        res = (stream(built.messages, **options) if stream
-               else collect_stream(self.client, built.messages, **options))
+        res = (stream(built.messages, timer=timer, **options) if stream
+               else collect_stream(self.client, built.messages, timer=timer, **options))
+        res.client_timings = {**timer.finish(), "context_limit": built.limit,
+                              "estimated_prompt_tokens": built.est_tokens}
         if replace is not None and (res.error or res.interrupted or not res.text.strip()
                                     or res.info.get("finish_reason") != "stop"):
             return Generation(res, kept_previous=True)
         if res.text or res.reasoning:
             meta = {"timings": res.info.get("timings"), "usage": res.info.get("usage"),
+                    "client_timings": res.client_timings,
                     "finish_reason": res.info.get("finish_reason"), "interrupted": res.interrupted}
             model = self.client.model_name() or None
             with self.db.transaction():

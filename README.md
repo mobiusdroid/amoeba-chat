@@ -22,10 +22,14 @@ export in an open format built on OpenAI's chat format.
   as that summary (see [Long chats](#long-chats-compaction)). The cut point then stays
   fixed. Cutting a little every turn would make every turn reprocess the whole prompt.
 - **Plain-text streaming.** Tokens are printed as they arrive, with nothing re-rendered.
-- **Visible timing.** After each reply a stats line shows exactly where the time went:
+- **Visible timing.** Each reply shows how long you waited for the first token and
+  the first visible answer. Both times start at send and overlap with the other timings.
 
   ```
-  [prompt 42 new + 12,310 cached tok in 0.4s · reply 230 tok at 11.8 tok/s]
+  [context 12,352 / 32,768 tok · 42 new · 12,310 cached · prompt 400ms]
+  [server wait 100ms · first token 500ms · first visible 8.6s]
+  [thinking 8.0s · answer 11.5s · total 20.0s]
+  [generated 230 tok · server 11.8 tok/s]
   ```
 
 ## Requirements
@@ -102,6 +106,7 @@ compact_keep = 0.35       # share of the context kept as word-for-word recent me
 summary_words = 700       # target summary length
 images_kept = 1           # recent messages whose images are sent; older ones become a note
 show_reasoning = false    # print the model's thinking text, dimmed
+show_stats = true         # display the timing breakdown after each reply
 render_markdown = true    # format bold, headings, bullets and code instead of raw markdown
 reply_margin = 3          # blank columns left and right of replies and of messages in history
 code_theme = "monokai"    # code block colours: any Pygments style (e.g. dracula, one-dark, friendly)
@@ -296,7 +301,8 @@ in the same order. It's kept apart because some APIs reject unknown fields insid
   listed is the message text. An image that is no longer available is a text part saying
   so, marked `"available": false`.
 - **Meta fields** are all optional except `id` and `created_at`: `model` and `reasoning`
-  for replies, plus what the server reported (`finish_reason`, `usage`, `timings`) and
+  for replies, plus what the server reported (`finish_reason`, `usage`, `timings`),
+  Amoeba's `client_timings` (milliseconds and context token counts), and
   `interrupted` if you stopped the reply.
 - **Summary:** `summary` is the compaction summary, covering the first
   `summary_covers_messages` messages (not counting the system prompt).

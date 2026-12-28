@@ -46,11 +46,12 @@ def test_incomplete_retry(chat, result, capsys):
     """
     before = chat.db.messages(chat.chat_id)
 
-    def stream(messages):
+    def stream(messages, *, timer):
         """Check the prompt and saved state while generation is in progress.
 
         Args:
             messages: The retry prompt.
+            timer: Foreground clock for this attempt.
 
         Returns:
             The incomplete reply.

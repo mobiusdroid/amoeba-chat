@@ -33,7 +33,7 @@ def test_message_waits_for_running_compaction(db, capsys):
         seen["compacting_when_saved"] = worker.is_alive()
         return add(*a, **k)
     db.add_message = add_message
-    r.generate = lambda: seen.setdefault("compacting_when_sent", worker.is_alive())
+    r.generate = lambda **kwargs: seen.setdefault("compacting_when_sent", worker.is_alive())
 
     threading.Timer(0.3, release.set).start()   # the compaction finishes a little later
     r.send("hello")

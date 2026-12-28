@@ -333,7 +333,7 @@ def _message(msg: dict, about: dict, notes: Counter) -> dict | None:
         meta["finish_reason"] = about["finish_reason"]
     if about.get("interrupted") is True:
         meta["interrupted"] = True
-    for key in ("usage", "timings"):
+    for key in ("usage", "timings", "client_timings"):
         if _numbers(about.get(key)):
             meta[key] = _numbers(about[key])
     return dict(role=msg["role"], content=text, reasoning=reasoning,

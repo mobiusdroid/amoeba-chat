@@ -9,7 +9,6 @@ import subprocess
 import sys
 import tempfile
 import threading
-import time
 from pathlib import Path
 
 from prompt_toolkit import PromptSession
@@ -32,6 +31,7 @@ from amoeba.context import Built, system_text
 from amoeba.generation import GenerationService, StreamResult, collect_stream
 from amoeba.lifecycle import ChatLifecycle, one_line
 from amoeba.db import DB
+from amoeba.performance import TurnTimer, format_stats
 from amoeba.private import existing
 
 TTY = sys.stdout.isatty()
@@ -608,7 +608,7 @@ class Repl:
             print(red(f"unknown command /{safe(name)}") + dim("  (/help lists commands; start with // to send a message beginning with '/')"))
             return
         if name not in self.SAFE_DURING_BACKGROUND and not (name in ("summary", "think") and not arg) \
-                and name not in ("quit", "exit", "q"):
+                and name not in ("quit", "exit", "q", "retry", "edit"):
             self.wait_background()
         handler(arg)
 
@@ -659,10 +659,13 @@ class Repl:
         print(dim(f"[{reason}: compacting in the background. Keep reading or typing; "
                   "your next message waits for it if it isn't done]"))
 
-    def wait_background(self):
+    def wait_background(self, timer: TurnTimer | None = None):
         """Block until the background compaction is done; Ctrl+C cancels it.
 
         Its result is reported afterwards.
+
+        Args:
+            timer: Newly started turn clock for sends and retries.
         """
         if not self.bg or not self.bg["thread"].is_alive():
             self.report_background()
@@ -678,6 +681,8 @@ class Repl:
             self.bg["thread"].join()
         finally:
             status.clear()
+        if timer:
+            timer.compaction_finished()
         self.report_background()
 
     def report_background(self):
@@ -781,7 +786,8 @@ class Repl:
         """
         return Wrapper(margin=self.cfg.reply_margin).width
 
-    def stream(self, messages: list[dict], show: bool = True, **extra) -> StreamResult:
+    def stream(self, messages: list[dict], show: bool = True, *,
+               timer: TurnTimer | None = None, **extra) -> StreamResult:
         """Send messages to the model and print the reply as it streams in.
 
         Ctrl+C stops the reply; what arrived so far is kept.
@@ -789,6 +795,7 @@ class Repl:
         Args:
             messages: The request's messages.
             show: Print the reply; if False only a status line is shown.
+            timer: Foreground clock for stream events and first visible output.
             **extra: Further request fields, such as max_tokens.
 
         Returns:
@@ -802,6 +809,18 @@ class Repl:
         md = Renderer(wr.width if wr else None, self.cfg.code_theme) if self.markdown else None
         put = wr.feed if wr else (lambda s: s)
         status.show("waiting for server…")
+
+        def write_answer(output: str):
+            """Flush rendered answer text before marking the visible milestone.
+
+            Args:
+                output: Text released by the renderer and word wrapper.
+            """
+            if output:
+                sys.stdout.write(output)
+                sys.stdout.flush()
+                if timer:
+                    timer.displayed(output)
 
         def display(kind, val):
             """Render a single event while the service collects the response.
@@ -829,21 +848,20 @@ class Repl:
                     if in_reasoning:
                         sys.stdout.write(put("\n\n"))
                         in_reasoning = False
-                    sys.stdout.write(put(md.feed(val) if md else safe(val)))
-                    sys.stdout.flush()
+                    write_answer(put(md.feed(val) if md else safe(val)))
                     wrote = True
                 else:
                     chars += len(val)
                     status.show(f"generating… {chars:,} chars")
 
         try:
-            res = collect_stream(self.client, messages, display, **extra)
+            res = collect_stream(self.client, messages, display, timer=timer, **extra)
         finally:
             status.clear()
             if md and wrote:
-                sys.stdout.write(put(md.finish()))   # closes any open style, even after Ctrl+C
+                write_answer(put(md.finish()))   # closes any open style, even after Ctrl+C
             if wr and wrote:
-                sys.stdout.write(wr.finish())
+                write_answer(wr.finish())
         if wrote:
             sys.stdout.write("\n")
         if res.interrupted:
@@ -866,28 +884,26 @@ class Repl:
         for note in built.notes:
             print(yellow(f"! {note}"))
 
-    def generate(self, *, replace=None):
+    def generate(self, *, replace=None, timer: TurnTimer | None = None):
         """Get the model's reply to the current chat, store it and print timing stats.
 
         A compaction is started afterwards if the context is nearly full.
 
         Args:
             replace: The saved assistant row to replace on a successful retry, if any.
+            timer: Clock started when the user confirmed the send or requested a retry.
         """
         outcome = self.generation.generate(self.chat_id, replace=replace, stream=self.stream,
-                                           on_context=self.report_context)
+                                           on_context=self.report_context, timer=timer)
+        res = outcome.reply
+        if self.cfg.show_stats:
+            print()
+            print(dim(format_stats(res.client_timings, res.info)))
         if outcome.kept_previous:
             print(dim("retry incomplete; kept the previous reply"))
             return
-        res = outcome.reply
         if res.error and not (res.text or res.reasoning):
             print(dim("your message is saved; /retry to try again"))
-        t = res.info.get("timings")
-        if t and self.cfg.show_stats:
-            print()
-            print(dim(f"[prompt {t.get('prompt_n', 0):,} new + {t.get('cache_n', 0):,} cached tok"
-                      f" in {(t.get('prompt_ms') or 0) / 1000:.1f}s · reply {t.get('predicted_n', 0):,} tok"
-                      f" at {t.get('predicted_per_second') or 0:.1f} tok/s]"))
         if outcome.compact_reason and not (self.bg and self.bg["thread"].is_alive()):
             self.start_background(self.chat_id, outcome.compact_reason)
 
@@ -931,7 +947,8 @@ class Repl:
                 return
         # A running compaction must finish first: saving this message mid-compaction would
         # race it, and the reply would compete with it for the server (and miss its cache).
-        self.wait_background()
+        timer = TurnTimer()
+        self.wait_background(timer)
         text = sent_text
         inline = [a for _, a in found]
         attachments = self.pending + inline
@@ -944,7 +961,7 @@ class Repl:
             self.history.save(self.chat_id)
         if typed is not None:
             self.history.link(typed, mid)
-        self.generate()
+        self.generate(timer=timer)
 
     def not_saved(self, what: str = "nothing in this chat yet") -> bool:
         """Check whether the current chat is a new one that isn't saved yet, saying so if it is.
@@ -1213,11 +1230,13 @@ class Repl:
         Args:
             arg: The text after the command name. Ignored.
         """
+        timer = TurnTimer()
+        self.wait_background(timer)
         target = self.chats.retry_target()
         if target is None:
             print(dim("nothing to retry"))
             return
-        self.generate(replace=target if target["role"] == "assistant" else None)
+        self.generate(replace=target if target["role"] == "assistant" else None, timer=timer)
 
     def cmd_undo(self, arg):
         """/undo: remove the last exchange; its text and attachments go back to the prompt.

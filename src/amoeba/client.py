@@ -415,5 +415,11 @@ class Client:
                     if isinstance(choice.get("finish_reason"), str) and choice["finish_reason"]:
                         finish = choice["finish_reason"]
                 timings = _numbers(chunk.get("timings")) or timings
-                usage = _numbers(chunk.get("usage")) or usage
+                raw_usage = chunk.get("usage")
+                if isinstance(raw_usage, dict):
+                    counts = _numbers(raw_usage)
+                    details = _numbers(raw_usage.get("completion_tokens_details"))
+                    if "reasoning_tokens" in details:
+                        counts["reasoning_tokens"] = details["reasoning_tokens"]
+                    usage = counts or usage
         yield "done", {"timings": timings, "usage": usage, "finish_reason": finish}

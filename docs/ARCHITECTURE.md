@@ -38,6 +38,7 @@ flowchart TD
     subgraph core["Chat logic"]
         lifecycle["lifecycle.py<br/>chat selection, drafts,<br/>user messages and undo"]
         generation["generation.py<br/>model requests, replies,<br/>retry and token accounting"]
+        performance["performance.py<br/>turn clock and timing report"]
         context["context.py<br/>stored chat → the prompt to send,<br/>fits it into the context window"]
         compaction["compaction.py<br/>summarizes older messages,<br/>suggests memories"]
         attachments["attachments.py<br/>files, PDFs, images → attachments"]
@@ -72,12 +73,14 @@ flowchart TD
     cli --> wrap
     repl --> lifecycle
     repl --> generation
+    repl --> performance
     lifecycle --> db
     lifecycle --> attachments
     lifecycle --> wrap
     generation --> context
     generation --> db
     generation --> client
+    generation --> performance
     repl --> context
     repl --> compaction
     repl --> attachments
@@ -113,6 +116,7 @@ flowchart TD
 | `repl.py` | Reads commands, confirms actions, manages input history, renders stream events and runs background work. | `repl.Repl.run`, `repl.Repl.send`, `repl.Repl.dispatch`, `repl.Repl.stream` |
 | `lifecycle.py` | Owns the active chat and draft. Saves user messages with attachments, finds retry targets and recovers input for undo. | `lifecycle.ChatLifecycle`, `lifecycle.ChatLifecycle.append`, `lifecycle.ChatLifecycle.undo` |
 | `generation.py` | Builds prompts, collects streamed output, stores assistant replies, calibrates token estimates and recommends compaction. | `generation.GenerationService.generate`, `generation.GenerationService.ask_side_question`, `generation.collect_stream` |
+| `performance.py` | Times foreground turns with a monotonic clock and formats the client and server measurements. | `performance.TurnTimer`, `performance.format_stats` |
 | `context.py` | Turns a stored chat into the messages sent to the model: system prompt + memories + summary, then the recent messages. Estimates tokens and decides where the verbatim part starts. | `context.build`, `context.Estimator` |
 | `compaction.py` | Asks the model to summarize older messages, stores the summary, moves the start of what is sent forward, and queues memory suggestions. | `compaction.run`, `compaction.warm_cache` |
 | `attachments.py` | Loads files, PDFs (pypdf) and images (from disk, or the clipboard via wl-paste or xclip), deciding what a file is by its bytes. | `attachments.from_path`, `attachments.from_clipboard` |
@@ -173,7 +177,7 @@ sequenceDiagram
     opt any @path attached a file
         Repl->>You: list the files and ask before sending them
     end
-    Repl->>Repl: wait_background(): wait for a running compaction
+    Repl->>Repl: start TurnTimer and wait for any running compaction
     Repl->>Chats: append(text, attachments)
     Chats->>DB: save chat if new, user message, attachments and automatic title together
     Chats-->>Repl: message id
@@ -195,7 +199,7 @@ sequenceDiagram
         Repl->>You: status line, or rendered and wrapped text
     end
     Client-->>Gen: done (timings, usage, finish_reason)
-    Gen->>DB: add_message(assistant, reasoning, model, meta), if anything came
+    Gen->>DB: store reply with client_timings and server metadata, if anything came
     Gen->>Ctx: Estimator.calibrate() from the real token count
     Gen-->>Repl: reply, retry outcome and reason to compact, if any
     Repl->>Repl: start_background() if needed
@@ -214,6 +218,29 @@ and numeric budgets to `reasoning_budget_tokens`. Side questions, every compacti
 and cache warming explicitly disable thinking. If thinking changes the template prefix,
 the next reply may need to process the prompt again. `show_reasoning` only affects display.
 See `tests/test_think.py` for the outgoing JSON and precedence checks.
+
+### Reading the timing report
+
+`performance.TurnTimer` starts after attachment confirmation or at the start of a
+retry. It ends when streaming and terminal output finish, before saving the reply.
+The clock measures elapsed time, including waits. Its milestones overlap.
+
+- `compaction_wait_ms` counts only time blocked on the previous worker, including cache
+  warming. `request_start_ms` is the elapsed time when the streaming request begins.
+- `server_wait_ms` runs from that request to the first progress, reasoning, content
+  or completion event, or to failure. Without progress events it includes prompt processing.
+- `first_token_ms` marks the first reasoning or content delta. `first_content_ms`
+  marks the first answer delta. `first_visible_ms` marks the first nonblank answer text
+  flushed after Markdown rendering and wrapping. All three are relative to turn start.
+- `thinking_ms` and `answer_ms` measure observed stream time in each channel, from its
+  first delta until the channel changes or the stream ends. They include delivery latency.
+  Thinking embedded in ordinary content cannot be timed separately.
+- `total_ms` includes preparation, waiting and output. Only the server supplies the
+  generation rate and token counts. A leading `~` marks an estimated prompt size.
+
+The client saves these numeric fields, `context_limit` and `estimated_prompt_tokens` in
+`client_timings` alongside server `timings` and `usage`. Both SQLite and JSONL retain them
+even when `show_stats` is false. Missing milestones are omitted. See `tests/test_performance.py`.
 
 What happens when it goes wrong:
 
@@ -432,7 +459,7 @@ erDiagram
         text content
         text reasoning
         text model
-        text meta "JSON: timings, usage, finish_reason, interrupted"
+        text meta "JSON: client_timings, timings, usage, finish_reason, interrupted"
     }
     attachments {
         int id PK
