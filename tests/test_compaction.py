@@ -179,6 +179,33 @@ def test_truncated_chunk_preserves_last_completed_chunk(db):
     assert _snapshot(db, chat_id) == ("first part", ids[covered - 1], ids[-2], 0)
 
 
+@pytest.mark.parametrize("replace", [False, True])
+def test_concurrent_deletion_cannot_restore_summary(db, cfg, replace):
+    """Compaction cannot save an obsolete reply after another session removes it.
+
+    Args:
+        db: Temporary database.
+        cfg: Default settings.
+        replace: Whether to insert a new reply reusing the deleted id.
+    """
+    chat_id, ids = _chat_with_gap(db)
+
+    def remove_reply(status):
+        """Change the last exchange while the server processes the prompt.
+
+        Args:
+            status: Current compaction progress.
+        """
+        if "reading" in status:
+            db.delete_message(ids[-1])
+            if replace:
+                db.add_message(chat_id, "assistant", "replacement")
+
+    result = run(cfg, db, FakeClient(REPLY), chat_id, progress=remove_reply)
+    assert not result.ok and "removed or replaced" in result.message
+    assert _snapshot(db, chat_id) == ("old summary", ids[3], ids[6], 0)
+
+
 def test_cancel_changes_nothing(db, cfg):
     """Cancelling before the reply leaves the chat exactly as it was."""
     chat_id = db.create_chat()

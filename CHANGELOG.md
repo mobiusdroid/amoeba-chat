@@ -7,6 +7,7 @@ because an older amoeba can't open the database afterwards.
 
 ## [Unreleased]
 
+- Fixed `/undo` and `/retry` leaving removed messages in conversation summaries.
 - Fixed compaction accepting truncated summaries as complete.
 - Fixed cancelled or failed compaction hiding earlier messages from subsequent prompts.
 - Fixed `/retry` losing the previous reply when generation fails or stops early.

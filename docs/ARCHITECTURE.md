@@ -215,6 +215,14 @@ to `summary_upto_id`, which can be past `context_start_id`: a compaction summari
 message so far, then keeps the most recent ones word for word too. `/context reset` sets
 `context_start_id` back to the first message.
 
+Each database connection installs a temporary SQLite trigger, `invalidate_summary`.
+Deleting a covered message clears the whole summary, its coverage and timestamp, and
+resets the start in the same transaction. Earlier summaries that exclude the deleted
+message remain valid. During a retry, `context.build` previews this reset in memory
+so even a trimmed prompt excludes the stale summary. A failed retry leaves it saved.
+Before saving each compaction result, `db.DB.set_summary` checks the UUID of the last
+covered message so another session's undo or retry cannot be overwritten by a late result.
+
 ```mermaid
 flowchart LR
     subgraph system["System message (context.system_text)"]

@@ -348,7 +348,7 @@ def build(cfg: Config, db: DB, chat_id: int, n_ctx: int, est: Estimator,
         est: The token estimator.
         extra_user: A user message to append at the end without storing it, or None.
         budget: Overrides the usual prompt budget (compaction knows its own output size).
-        omit_id: The reply to exclude from the prompt while retrying.
+        omit_id: The reply to exclude while retrying, along with any summary covering it.
         persist_start: Save a trimmed start for later turns. Compaction previews its
             smaller request budget without changing the chat's normal prompt.
 
@@ -356,6 +356,10 @@ def build(cfg: Config, db: DB, chat_id: int, n_ctx: int, est: Estimator,
         The prompt with its size and the numbers behind it.
     """
     chat = db.get_chat(chat_id)
+    if omit_id is not None and omit_id <= chat["summary_upto_id"]:
+        # Preview the deletion trigger's effect without changing a failed retry's state.
+        chat = dict(chat, summary=None, summary_upto_id=0, context_start_id=0)
+        persist_start = False
     memories = db.memories(chat_id)
     items = chat_items(db, chat_id, est, cfg.images_kept, omit_id=omit_id)
     limit, reserve, default_budget = limits(cfg, n_ctx)

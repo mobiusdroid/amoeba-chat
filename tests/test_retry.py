@@ -2,8 +2,8 @@
 
 import pytest
 
-from amoeba.context import Estimator
-from amoeba.repl import Repl, StreamResult
+from amoeba.context import Estimator, build
+from amoeba.repl import ChatHistory, Repl, StreamResult
 
 
 @pytest.fixture
@@ -93,6 +93,8 @@ def test_retry_write_failure(chat):
         chat: Saved exchange.
     """
     before = chat.db.messages(chat.chat_id)
+    chat.db.set_summary(chat.chat_id, "original summary", before[-1]["id"])
+    saved = chat.db.get_chat(chat.chat_id)
 
     def fail(*args, **kwargs):
         """Reject any message insert.
@@ -110,6 +112,7 @@ def test_retry_write_failure(chat):
     with pytest.raises(OSError, match="disk full"):
         chat.cmd_retry("")
     assert chat.db.messages(chat.chat_id) == before
+    assert chat.db.get_chat(chat.chat_id) == saved
 
 
 def test_retry_after_concurrent_change(chat):
@@ -124,3 +127,84 @@ def test_retry_after_concurrent_change(chat):
     with pytest.raises(RuntimeError, match="chat changed"):
         chat.generate(replace=old)
     assert chat.db.messages(chat.chat_id)[-1]["content"] == "newer"
+
+
+@pytest.fixture
+def compacted(chat):
+    """Add a second exchange and a summary covering both exchanges.
+
+    Args:
+        chat: REPL with the first exchange saved.
+
+    Returns:
+        The REPL with only the second exchange visible verbatim.
+    """
+    db, cid = chat.db, chat.chat_id
+    question = db.add_message(cid, "user", "follow-up")
+    reply = db.add_message(cid, "assistant", "obsolete answer")
+    db.set_summary(cid, "obsolete summary", reply)
+    db.update_chat(cid, context_start_id=question)
+    chat.history, chat.pending = ChatHistory(db, cid), []
+    chat.cfg.auto_compact = False
+    return chat
+
+
+@pytest.mark.parametrize("command", ["undo", "retry"])
+def test_remove_covered_exchange(compacted, command):
+    """Omit the stale summary from the retry itself and all subsequent prompts.
+
+    Args:
+        compacted: Chat with a summary covering the last reply.
+        command: Operation removing that reply.
+    """
+    r = compacted
+    if command == "undo":
+        r.cmd_undo("")
+        assert r.next_default == "follow-up"
+    else:
+        r.cmd_retry("")
+        prompt = r.client.calls[0]["messages"]
+        assert "obsolete" not in str(prompt)
+        assert [m["content"] for m in prompt if m["role"] != "system"] == [
+            "question", "original", "follow-up"]
+    row = r.db.get_chat(r.chat_id)
+    assert row["summary"] is None and row["summary_updated_at"] is None
+    assert row["summary_upto_id"] == row["context_start_id"] == 0
+    built = build(r.cfg, r.db, r.chat_id, 8192, r.est)
+    assert "obsolete" not in str(built.messages) and built.start == 0
+
+
+@pytest.mark.parametrize("command", ["undo", "retry"])
+def test_keep_unaffected_summary(compacted, command):
+    """Keep summaries that end before the exchange being changed.
+
+    Args:
+        compacted: Chat with two exchanges.
+        command: Operation changing the last exchange.
+    """
+    r = compacted
+    rows = r.db.messages(r.chat_id)
+    r.db.set_summary(r.chat_id, "earlier only", rows[1]["id"])
+    if command == "undo":
+        r.cmd_undo("")
+    else:
+        r.cmd_retry("")
+        assert "earlier only" in str(r.client.calls[0]["messages"])
+    row = r.db.get_chat(r.chat_id)
+    assert row["summary"] == "earlier only" and row["summary_upto_id"] == rows[1]["id"]
+
+
+def test_failed_retry_with_overflow(compacted):
+    """Exclude the summary even when trimming, without persisting speculative changes.
+
+    Args:
+        compacted: Chat with a summary covering the original reply.
+    """
+    r = compacted
+    r.cfg.context_limit = 30
+    before = r.db.get_chat(r.chat_id)
+    r.client.replies = [""]
+    r.cmd_retry("")
+    prompt = r.client.calls[0]["messages"]
+    assert "obsolete" not in str(prompt) and prompt[-1]["content"] == "follow-up"
+    assert r.db.get_chat(r.chat_id) == before

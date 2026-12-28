@@ -170,6 +170,10 @@ eventually doesn't fit. amoeba handles this the way Open WebUI's compact feature
   this chat only, edit it, discard it or skip it.
 - **Check it:** `/summary` shows what the model "remembers" from older messages. Fix
   anything wrong with `/summary edit`. `/search` still finds anything in the full history.
+- **Undo and retry:** Removing a message covered by the summary clears that summary,
+  including manual edits. The next prompt uses as much remaining history as fits.
+  A retry leaves the old reply and any summary covering it out of the request, but keeps
+  both saved if generation fails.
 - **Limitation:** a summary loses detail. If something must never be forgotten, make it a
   memory (`/remember -c <text>` for this chat only).
 

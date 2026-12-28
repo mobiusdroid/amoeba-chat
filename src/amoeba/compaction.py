@@ -284,7 +284,7 @@ def run(cfg: Config, db: DB, client: Client, chat_id: int, est: Estimator, n_ctx
                 raise Cancelled
             if not summary:
                 return Result(False, "the model returned an empty summary; nothing more changed")
-            db.set_summary(chat_id, summary, chunk[-1].msg["id"])
+            db.set_summary(chat_id, summary, chunk[-1].msg["id"], upto_uuid=chunk[-1].msg["uuid"])
             saved_parts += 1
             suggestions += mems
         else:
@@ -298,7 +298,7 @@ def run(cfg: Config, db: DB, client: Client, chat_id: int, est: Estimator, n_ctx
             return Result(False, "the model returned an empty summary; nothing more changed")
         new_start = tail_start(items, int(budget * cfg.compact_keep), start)
         with db.transaction():
-            db.set_summary(chat_id, summary, items[-1].msg["id"])
+            db.set_summary(chat_id, summary, items[-1].msg["id"], upto_uuid=items[-1].msg["uuid"])
             db.update_chat(chat_id, context_start_id=items[new_start].msg["id"])
         suggestions += mems
 

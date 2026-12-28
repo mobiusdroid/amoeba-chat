@@ -217,6 +217,16 @@ class DB:
         for i, script in enumerate(MIGRATIONS[version - 1:], start=version):
             self.con.executescript("BEGIN;" + script + f"PRAGMA user_version = {i + 1}; COMMIT;")
         self.con.commit()
+        # Keep invalidation atomic across every deletion path without migrating existing
+        # databases. A summary cannot be edited reliably to remove just one message.
+        self.con.execute("""
+            CREATE TEMP TRIGGER invalidate_summary AFTER DELETE ON main.messages
+            BEGIN
+                UPDATE chats SET summary = NULL, summary_upto_id = 0,
+                    summary_updated_at = NULL, context_start_id = 0
+                WHERE id = OLD.chat_id AND summary_upto_id >= OLD.id;
+            END
+        """)
         self._fts_secure_delete()
         if self.get_state("scrub_pending"):
             self._scrub()
@@ -653,16 +663,30 @@ class DB:
         """
         return self.con.execute("SELECT * FROM memories WHERE uuid = ?", (uuid,)).fetchone()
 
-    def set_summary(self, chat_id: int, summary: str | None, upto_id: int):
+    def set_summary(self, chat_id: int, summary: str | None, upto_id: int, *,
+                    upto_uuid: str | None = None):
         """Set or clear a chat's summary.
 
         Args:
             chat_id: The chat's id.
             summary: The summary; None or "" clears it.
             upto_id: The id of the last message the summary covers.
+            upto_uuid: During compaction, verify the covered message still exists.
+                A concurrent retry can reuse its numeric id.
+
+        Raises:
+            RuntimeError: The covered message was removed or replaced during compaction.
         """
-        self.update_chat(chat_id, summary=summary or None, summary_upto_id=upto_id if summary else 0,
-                         summary_updated_at=time.time() if summary else None)
+        with self._write():
+            cur = self.con.execute("""
+                UPDATE chats SET summary = ?, summary_upto_id = ?, summary_updated_at = ?
+                WHERE id = ? AND (? IS NULL OR EXISTS (
+                    SELECT 1 FROM messages WHERE chat_id = chats.id AND id = ? AND uuid = ?
+                ))
+            """, (summary or None, upto_id if summary else 0, time.time() if summary else None,
+                  chat_id, upto_uuid, upto_id, upto_uuid))
+            if upto_uuid is not None and not cur.rowcount:
+                raise RuntimeError("a summarized message was removed or replaced during compaction")
 
     def add_suggestion(self, chat_id: int | None, content: str):
         """Queue a memory suggestion for /review.
