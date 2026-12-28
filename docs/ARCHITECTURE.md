@@ -206,6 +206,14 @@ and rollback. `tests/test_generation.py` checks streaming, metadata, token accou
 and side questions. The interactive path passes `repl.Repl.stream` to the generation
 service to display events as `generation.collect_stream` receives them.
 
+`repl.Repl.cmd_think` and the top-level `thinking` config key share
+`config.parse_thinking`. The chat override takes precedence over the config.
+With both at default, requests keep the existing sampling and server settings.
+`client.thinking_options` maps explicit modes to `chat_template_kwargs.enable_thinking`
+and numeric budgets to `reasoning_budget_tokens`. Replies, retries, side questions,
+compaction and cache warming use the same policy. `show_reasoning` only affects display.
+See `tests/test_think.py` for the outgoing JSON and precedence checks.
+
 What happens when it goes wrong:
 
 - **Ctrl+C during the reply** stops it. A first reply keeps the partial text with
@@ -452,13 +460,17 @@ erDiagram
         text text
     }
     state {
-        text key PK "scrub_pending, deleted_memory_id:UUID"
+        text key PK "scrub_pending, deleted_memory_id:UUID, thinking:UUID"
         text value
     }
 ```
 
 - `messages_fts` is a full-text index of message text, kept in step by triggers; `/search`
   and `amoeba search` use it (`db.DB.search`).
+- `lifecycle.ChatLifecycle.set_thinking` keeps draft preferences in memory until the first
+  message commits. `db.DB.set_chat_thinking` stores overrides by chat UUID in `state`.
+  Resetting the override or deleting the chat removes its entry. Local preferences
+  travel in database backups and stay out of chat exports.
 - Deleting a chat deletes its messages, attachments, chat-only memories, suggestions and
   input history (foreign keys with `ON DELETE CASCADE`). Deleting a message deletes the
   input that sent it.

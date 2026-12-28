@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 
 import httpx
 
-from amoeba.client import Client, ServerError
+from amoeba.client import Client, ServerError, thinking_options
 from amoeba.config import Config
 from amoeba.context import (Estimator, build, chat_items, limits, merge_same_role,
                                 start_index, system_text, tail_start)
@@ -161,7 +161,7 @@ def parse(text: str) -> tuple[str, list[str]]:
 
 
 def _ask(client: Client, messages: list[dict], max_tokens: int, cancel: threading.Event | None,
-         progress: Callable[[str], None], label: str) -> str:
+         progress: Callable[[str], None], label: str, options: dict) -> str:
     """Send a compaction request and collect the reply, reporting progress as it goes.
 
     Args:
@@ -171,6 +171,7 @@ def _ask(client: Client, messages: list[dict], max_tokens: int, cancel: threadin
         cancel: An event that stops the request when set, or None.
         progress: Called with a status line as the prompt is read and the reply written.
         label: What the status lines start with, e.g. "compacting".
+        options: Thinking settings shared by all chunks in this compaction.
 
     Returns:
         The reply's text.
@@ -184,7 +185,7 @@ def _ask(client: Client, messages: list[dict], max_tokens: int, cancel: threadin
     if cancel is not None and cancel.is_set():
         raise Cancelled
     try:
-        for kind, val in client.stream_chat(messages, max_tokens=max_tokens):
+        for kind, val in client.stream_chat(messages, max_tokens=max_tokens, **options):
             if cancel is not None and cancel.is_set():
                 raise Cancelled
             if kind == "progress":
@@ -230,6 +231,7 @@ def run(cfg: Config, db: DB, client: Client, chat_id: int, est: Estimator, n_ctx
         already saved by then are kept.
     """
     instruction = PROMPT.format(words=cfg.summary_words)
+    options = thinking_options(cfg, db.chat_thinking(chat_id))
     max_out = int(cfg.summary_words * 2.2) + 400
     limit, _, budget = limits(cfg, n_ctx)
     request_budget = limit - max_out   # a compaction request may use the reply reserve
@@ -278,7 +280,7 @@ def run(cfg: Config, db: DB, client: Client, chat_id: int, est: Estimator, n_ctx
                                     + [{"role": "user", "content": instruction}])
             left = len(gap) - len(chunk)
             text = _ask(client, msgs, max_out, cancel, progress,
-                        f"summarizing older messages ({left:,} more after this part)")
+                        f"summarizing older messages ({left:,} more after this part)", options)
             summary, mems = parse(text)
             if cancel is not None and cancel.is_set():
                 raise Cancelled
@@ -290,7 +292,7 @@ def run(cfg: Config, db: DB, client: Client, chat_id: int, est: Estimator, n_ctx
         else:
             return Result(False, "compaction did not converge; nothing more changed")
 
-        text = _ask(client, final_messages, max_out, cancel, progress, "compacting")
+        text = _ask(client, final_messages, max_out, cancel, progress, "compacting", options)
         summary, mems = parse(text)
         if cancel is not None and cancel.is_set():
             raise Cancelled
@@ -340,7 +342,8 @@ def warm_cache(cfg: Config, db: DB, client: Client, chat_id: int, est: Estimator
     """
     built = build(cfg, db, chat_id, n_ctx, est, persist_start=False)
     try:
-        for kind, val in client.stream_chat(built.messages, max_tokens=1):
+        options = thinking_options(cfg, db.chat_thinking(chat_id))
+        for kind, val in client.stream_chat(built.messages, max_tokens=1, **options):
             if cancel is not None and cancel.is_set():
                 return
             if kind == "progress":

@@ -51,8 +51,8 @@ class ChatLifecycle:
             system_prompt: Initial draft prompt, or None for the config default.
         """
         self.db = db
-        self.chat_id = chat_id
-        self.draft = {"title": title, "system_prompt": system_prompt}
+        self.switch(chat_id, title)
+        self.draft["system_prompt"] = system_prompt
 
     def switch(self, chat_id: int | None, title: str = ""):
         """Discard any unsent draft and select another chat.
@@ -63,6 +63,25 @@ class ChatLifecycle:
         """
         self.chat_id = chat_id
         self.draft = {"title": title, "system_prompt": None}
+        self._draft_thinking: str | int | None = None
+
+    def thinking(self) -> str | int | None:
+        """Return the active chat's override, or None to inherit the global setting."""
+        if self.chat_id is None:
+            return self._draft_thinking
+        return self.db.chat_thinking(self.chat_id)
+
+    def set_thinking(self, value: str | int):
+        """Change the selected chat's thinking setting without saving an empty draft.
+
+        Args:
+            value: Validated mode or positive budget. Default removes the override.
+        """
+        override = None if value == "default" else value
+        if self.chat_id is None:
+            self._draft_thinking = override
+        else:
+            self.db.set_chat_thinking(self.chat_id, override)
 
     def matches(self, query: str) -> list[Row]:
         """Look up a chat number or part of a title.
@@ -130,6 +149,8 @@ class ChatLifecycle:
         with self.db.transaction():
             if chat_id is None:
                 chat_id = self.db.create_chat(**self.draft)
+                if self._draft_thinking is not None:
+                    self.db.set_chat_thinking(chat_id, self._draft_thinking)
             mid = self.db.add_message(chat_id, "user", text)
             for a in attachments:
                 self.db.add_attachment(mid, a.kind, a.name, a.mime, data=a.data, text=a.text)

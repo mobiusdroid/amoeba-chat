@@ -63,6 +63,10 @@ summary_words = 700     # target length of the summary
 # lost if the vision encoder runs on the CPU (--no-mmproj-offload). 0 = never resend images.
 images_kept = 1
 
+# Default for chats without a /think override. Use "default" to keep the server and
+# sampling settings, "on" for the server's budget, "off", or a token budget such as 256.
+thinking = "default"
+
 # Print the model's reasoning/thinking text (dimmed) if it produces any.
 show_reasoning = false
 
@@ -115,6 +119,7 @@ class Config:
         system_prompt: The default system prompt for new chats.
         context_limit: The most tokens of context to send; 0 for the server's context size.
         reply_reserve: Tokens kept free for the reply.
+        thinking: Default thinking mode or positive reasoning token budget.
         show_reasoning: Whether the model's reasoning text is printed.
         auto_compact: Whether long chats are compacted automatically.
         compact_at: How full the context may get (0-1) before a reply triggers compaction.
@@ -138,6 +143,7 @@ class Config:
     system_prompt: str = ""
     context_limit: int = 0
     reply_reserve: int = 4096
+    thinking: str | int = "default"
     show_reasoning: bool = False
     auto_compact: bool = True
     compact_at: float = 0.85
@@ -269,6 +275,29 @@ def _untrusted(path: Path) -> str | None:
     return None
 
 
+def parse_thinking(value: object) -> str | int:
+    """Normalize a thinking setting for the command, config or stored chat.
+
+    Args:
+        value: Mode name or token budget.
+
+    Returns:
+        A lowercase mode name or a positive integer that fits llama-server's signed int.
+
+    Raises:
+        ValueError: The mode or budget is invalid.
+    """
+    if isinstance(value, str):
+        value = value.strip().lower()
+        if value in ("default", "on", "off"):
+            return value
+        if value.isascii() and value.isdecimal() and len(value) <= 10:
+            value = int(value)
+    if type(value) is int and 0 < value <= 2_147_483_647:
+        return value
+    raise ValueError("expected on, off, default or a token budget from 1 to 2147483647")
+
+
 def load(path: str | os.PathLike | None = None) -> Config:
     """Load the config file and apply environment overrides.
 
@@ -302,6 +331,11 @@ def load(path: str | os.PathLike | None = None) -> Config:
         if key == "data_dir":
             if value:
                 cfg.data_dir = Path(value).expanduser()
+        elif key == "thinking":
+            try:
+                cfg.thinking = parse_thinking(value)
+            except ValueError as e:
+                sys.exit(f"amoeba: invalid thinking setting in {path}: {e}")
         elif key in ("path",) or not hasattr(cfg, key):
             print(f"amoeba: ignoring unknown config key {key!r}", file=sys.stderr)
         else:

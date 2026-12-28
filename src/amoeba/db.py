@@ -419,13 +419,48 @@ class DB:
         """
         self.update_chat(chat_id, updated_at=time.time())
 
+    def chat_thinking(self, chat_id: int) -> str | None:
+        """Read the chat's local thinking override.
+
+        Args:
+            chat_id: Saved chat number.
+
+        Returns:
+            The stored mode or decimal budget, or None to inherit the config.
+        """
+        row = self.con.execute(
+            "SELECT value FROM state WHERE key = (SELECT 'thinking:' || uuid FROM chats WHERE id = ?)",
+            (chat_id,),
+        ).fetchone()
+        return row["value"] if row else None
+
+    def set_chat_thinking(self, chat_id: int, value: str | int | None):
+        """Keep thinking preferences local to the chat, even when SQLite reuses an id.
+
+        Args:
+            chat_id: Saved chat number.
+            value: Mode or token budget, or None to remove the override.
+        """
+        with self._write():
+            if value is None:
+                self.con.execute(
+                    "DELETE FROM state WHERE key = (SELECT 'thinking:' || uuid FROM chats WHERE id = ?)",
+                    (chat_id,),
+                )
+            else:
+                self.con.execute(
+                    "INSERT OR REPLACE INTO state (key, value) "
+                    "SELECT 'thinking:' || uuid, ? FROM chats WHERE id = ?", (str(value), chat_id),
+                )
+
     def delete_chat(self, chat_id: int):
         """Delete a chat with its messages, attachments, chat-only memories and input history.
 
         Args:
             chat_id: The chat's id.
         """
-        with self._write():
+        with self.transaction():
+            self.set_chat_thinking(chat_id, None)
             self.con.execute("DELETE FROM chats WHERE id = ?", (chat_id,))
 
     def message_count(self, chat_id: int) -> int:

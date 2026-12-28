@@ -8,7 +8,7 @@ from sqlite3 import Row
 
 import httpx
 
-from amoeba.client import Client, ServerError
+from amoeba.client import Client, ServerError, thinking_options
 from amoeba.config import Config
 from amoeba.context import Built, Estimator, build, merge_same_role
 from amoeba.db import DB
@@ -126,7 +126,9 @@ class GenerationService:
         built = self.context(chat_id, omit_id=replace["id"] if replace is not None else None)
         if on_context:
             on_context(built)
-        res = stream(built.messages) if stream else collect_stream(self.client, built.messages)
+        options = thinking_options(self.cfg, self.db.chat_thinking(chat_id))
+        res = (stream(built.messages, **options) if stream
+               else collect_stream(self.client, built.messages, **options))
         if replace is not None and (res.error or res.interrupted or not res.text.strip()
                                     or res.info.get("finish_reason") != "stop"):
             return Generation(res, kept_previous=True)
@@ -172,6 +174,7 @@ class GenerationService:
         if on_context:
             on_context(built)
         messages = merge_same_role(built.messages + [{"role": "user", "content": instruction}])
+        extra = {**thinking_options(self.cfg, self.db.chat_thinking(chat_id)), **extra}
         if stream:
             return stream(messages, show=False, **extra)
         return collect_stream(self.client, messages, **extra)

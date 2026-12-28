@@ -11,7 +11,28 @@ from collections.abc import Iterator
 
 import httpx
 
-from amoeba.config import Config
+from amoeba.config import Config, parse_thinking
+
+
+def thinking_options(cfg: Config, override: str | int | None) -> dict:
+    """Build per-request llama-server fields without changing shared sampling settings.
+
+    Args:
+        cfg: Global thinking default and sampling options.
+        override: Chat mode or budget, or None to inherit the default.
+
+    Returns:
+        Request fields for the selected mode, empty to keep existing server behavior.
+    """
+    mode = parse_thinking(cfg.thinking if override is None else override)
+    if mode == "default":
+        return {}
+    template = dict(cfg.sampling.get("chat_template_kwargs", {}))
+    template["enable_thinking"] = mode != "off"
+    options = {"chat_template_kwargs": template}
+    if isinstance(mode, int):
+        options["reasoning_budget_tokens"] = mode
+    return options
 
 
 class ServerError(Exception):
@@ -332,13 +353,20 @@ class Client:
             TooLarge: An event or the reply passed its size limit.
             httpx.HTTPError: The connection failed.
         """
+        sampling = self.cfg.sampling.copy()
+        if "enable_thinking" in extra.get("chat_template_kwargs", {}):
+            # A stale budget or an effort of "none" would defeat an explicit /think on.
+            sampling.pop("reasoning_budget_tokens", None)
+            sampling.pop("thinking_budget_tokens", None)
+            if sampling.get("reasoning_effort") in ("none", "off"):
+                sampling.pop("reasoning_effort")
         body = {
             "messages": messages,
             "stream": True,
             "cache_prompt": True,        # reuse the KV cache for the unchanged prefix
             "return_progress": True,
             "stream_options": {"include_usage": True},
-            **self.cfg.sampling,
+            **sampling,
             **extra,
         }
         if self.cfg.model:

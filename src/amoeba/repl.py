@@ -27,7 +27,7 @@ from amoeba.wrap import WordWrapProcessor, Wrapper, safe, when as _when, wrap
 from amoeba.attachments import AttachError, Attachment
 from amoeba.client import Client
 from amoeba.clipboard import ClipboardError, copy_text
-from amoeba.config import Config
+from amoeba.config import Config, parse_thinking
 from amoeba.context import Built, system_text
 from amoeba.generation import GenerationService, StreamResult, collect_stream
 from amoeba.lifecycle import ChatLifecycle, one_line
@@ -87,6 +87,16 @@ Chats
   /system <text>             set this chat's system prompt
   /system -                  use the config's default system prompt
   /system none               no system prompt
+
+Thinking (saved per chat, applies to subsequent requests)
+  /think                     show the setting and where it comes from
+  /think off                 disable model thinking
+  /think on                  enable thinking with the server's budget
+  /think <tokens>            enable with a positive token budget, e.g. /think 256
+  /think default             follow the global setting again
+  Set thinking = "default", "on", "off" or a number like 256 in config.toml
+  above [sampling]. "default" keeps the sampling and server settings.
+  show_reasoning only controls display. Requires a compatible model and server.
 
 Messages
   /edit [text]               compose in your editor (starting from text)
@@ -475,7 +485,8 @@ class Repl:
             "new": self.cmd_new, "list": self.cmd_list, "ls": self.cmd_list,
             "open": self.cmd_open, "rename": self.cmd_rename, "title": self.cmd_title,
             "delete": self.cmd_delete, "search": self.cmd_search, "history": self.cmd_history,
-            "system": self.cmd_system, "edit": self.cmd_edit, "retry": self.cmd_retry,
+            "system": self.cmd_system, "think": self.cmd_think,
+            "edit": self.cmd_edit, "retry": self.cmd_retry,
             "undo": self.cmd_undo, "copy": self.cmd_copy, "file": self.cmd_file, "image": self.cmd_image,
             "pending": self.cmd_pending, "drop": self.cmd_drop,
             "remember": self.cmd_remember, "memories": self.cmd_memories,
@@ -595,7 +606,7 @@ class Repl:
         if not handler:
             print(red(f"unknown command /{safe(name)}") + dim("  (/help lists commands; start with // to send a message beginning with '/')"))
             return
-        if name not in self.SAFE_DURING_BACKGROUND and not (name == "summary" and not arg) \
+        if name not in self.SAFE_DURING_BACKGROUND and not (name in ("summary", "think") and not arg) \
                 and name not in ("quit", "exit", "q"):
             self.wait_background()
         handler(arg)
@@ -1129,6 +1140,33 @@ class Repl:
             print(dim("system prompt set (saved with your first message)"))
             return
         print(dim("system prompt updated (the next reply reprocesses the full prompt)"))
+
+    def cmd_think(self, arg):
+        """/think [on|off|tokens|default] shows or changes this chat's thinking mode.
+
+        Args:
+            arg: Mode or token budget, or empty to inspect the effective setting.
+        """
+        if arg:
+            try:
+                self.chats.set_thinking(parse_thinking(arg))
+            except ValueError:
+                print(dim("usage: /think [on|off|<positive tokens>|default]"))
+                return
+        override = self.chats.thinking()
+        mode = parse_thinking(self.cfg.thinking if override is None else override)
+        source = "global" if override is None else "this chat"
+        if mode == "default":
+            setting = "default (sampling and server settings)"
+        elif mode == "on":
+            setting = "on (server budget)"
+        elif mode == "off":
+            setting = "off"
+        else:
+            setting = f"on (budget {mode} tokens)"
+        if self.chat_id is None and override is not None:
+            source += ", saved with your first message"
+        print(dim(f"thinking: {setting} · {source}"))
 
     def editor(self, initial: str = "", suffix: str = ".md") -> str | None:
         """Let the user edit text in their editor.
