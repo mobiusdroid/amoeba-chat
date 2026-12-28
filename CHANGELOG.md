@@ -7,6 +7,8 @@ because an older amoeba can't open the database afterwards.
 
 ## [Unreleased]
 
+- Disabled thinking for compaction, cache warming, `/title` and `/distill` regardless of
+  the chat or global thinking setting.
 - Added `/think` to control thinking and its token budget per chat, with a configurable
   global default in `config.toml`. See `/help` for the options.
 - Extracted chat lifecycle and reply generation from the interactive chat loop. Saving a user

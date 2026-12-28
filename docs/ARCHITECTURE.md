@@ -208,10 +208,11 @@ service to display events as `generation.collect_stream` receives them.
 
 `repl.Repl.cmd_think` and the top-level `thinking` config key share
 `config.parse_thinking`. The chat override takes precedence over the config.
-With both at default, requests keep the existing sampling and server settings.
+With both at default, replies and retries keep the existing sampling and server settings.
 `client.thinking_options` maps explicit modes to `chat_template_kwargs.enable_thinking`
-and numeric budgets to `reasoning_budget_tokens`. Replies, retries, side questions,
-compaction and cache warming use the same policy. `show_reasoning` only affects display.
+and numeric budgets to `reasoning_budget_tokens`. Side questions, every compaction chunk
+and cache warming explicitly disable thinking. If thinking changes the template prefix,
+the next reply may need to process the prompt again. `show_reasoning` only affects display.
 See `tests/test_think.py` for the outgoing JSON and precedence checks.
 
 What happens when it goes wrong:
@@ -225,8 +226,8 @@ What happens when it goes wrong:
   it. If your message wasn't stored, it goes back into the prompt; the session goes on.
 
 `/title` and `/distill` ask the model about the chat without adding the question or its
-answer to the chat (`repl.Repl.ask_side_question`, which reuses the cached prompt); `/title`
-then stores the title, and `/distill` the memories you approve.
+answer to the chat (`repl.Repl.ask_side_question`). `/title` then stores the title,
+and `/distill` the memories you approve.
 
 `/retry` calls `repl.Repl.generate` with the previous reply omitted from the message list.
 Only a nonblank reply with a normal `stop` finish replaces it. In one transaction,

@@ -158,7 +158,7 @@ class GenerationService:
 
     def ask_side_question(self, chat_id: int, instruction: str, *, stream: Callable | None = None,
                           on_context: Callable[[Built], None] | None = None, **extra) -> StreamResult:
-        """Ask about a conversation without adding messages to it.
+        """Ask about a conversation with thinking disabled and without saving messages.
 
         Args:
             chat_id: Saved chat number.
@@ -174,7 +174,7 @@ class GenerationService:
         if on_context:
             on_context(built)
         messages = merge_same_role(built.messages + [{"role": "user", "content": instruction}])
-        extra = {**thinking_options(self.cfg, self.db.chat_thinking(chat_id)), **extra}
+        extra.update(thinking_options(self.cfg, "off"))
         if stream:
             return stream(messages, show=False, **extra)
         return collect_stream(self.client, messages, **extra)

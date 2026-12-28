@@ -150,8 +150,17 @@ def test_request_overrides_are_isolated(cfg, db):
         for mode in ("on", "256", "off", "default"):
             r.dispatch(f"/think {mode}")
             r.send("hello")
+        cfg.sampling["reasoning_effort"] = "high"
+        cfg.sampling["chat_template_kwargs"].update(enable_thinking=True, reasoning_effort="high")
+        r.dispatch("/think 128")
+        r.dispatch("/title")
+        r.dispatch("/retry")
 
-    on, limited, off, default = bodies
+    on, limited, off, default, title, retry = bodies
+    assert title["chat_template_kwargs"] == {"enable_thinking": False, "custom": "keep"}
+    assert not {"reasoning_effort", "reasoning_budget_tokens", "thinking_budget_tokens"} & title.keys()
+    assert retry["chat_template_kwargs"]["enable_thinking"] is True
+    assert retry["reasoning_effort"] == "high" and retry["reasoning_budget_tokens"] == 128
     for body in bodies:
         assert body["temperature"] == 0.6 and body["cache_prompt"] and body["stream"]
         assert body["chat_template_kwargs"]["custom"] == "keep"
@@ -168,18 +177,29 @@ def test_request_overrides_are_isolated(cfg, db):
     assert default["reasoning_budget_tokens"] == 11 and default["thinking_budget_tokens"] == 12
 
 
-def test_side_questions_compaction_and_warmup(cfg, db):
-    """All requests for a chat use its mode and keep independent output limits."""
+@pytest.mark.parametrize("global_mode,chat_mode", [("default", "default"), ("on", "default"),
+                                                    (256, "on"), ("off", "128")])
+def test_side_questions_compaction_and_warmup(cfg, db, global_mode, chat_mode):
+    """Internal operations ignore both modes and retain independent output limits.
+
+    Args:
+        cfg: Temporary settings.
+        db: Temporary database.
+        global_mode: Configured thinking default.
+        chat_mode: Per-chat override or default.
+    """
     cid = db.create_chat()
     db.add_message(cid, "user", "question")
     db.add_message(cid, "assistant", "answer")
-    cfg.thinking = "off"
-    r = repl(cfg, db, "title", "summary", "warm", chat_id=cid)
-    r.dispatch("/think 128")
+    cfg.thinking = global_mode
+    r = repl(cfg, db, "title", "no suggestions", "summary", "warm", chat_id=cid)
+    r.dispatch(f"/think {chat_mode}")
     r.dispatch("/title")
+    r.dispatch("/distill")
     assert compaction.run(cfg, db, r.client, cid, Estimator(), 8192).ok
     compaction.warm_cache(cfg, db, r.client, cid, Estimator(), 8192)
-    assert [call["max_tokens"] for call in r.client.calls] == [32, int(cfg.summary_words * 2.2) + 400, 1]
+    assert [call.get("max_tokens") for call in r.client.calls] == [
+        32, None, int(cfg.summary_words * 2.2) + 400, 1]
     for call in r.client.calls:
-        assert call["chat_template_kwargs"] == {"enable_thinking": True}
-        assert call["reasoning_budget_tokens"] == 128
+        assert call["chat_template_kwargs"] == {"enable_thinking": False}
+        assert "reasoning_budget_tokens" not in call

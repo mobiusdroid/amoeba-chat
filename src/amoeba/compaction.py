@@ -3,8 +3,8 @@
 After compaction the chat is sent as [system prompt + memories + summary] + the most
 recent messages verbatim. The summary covers every message up to chats.summary_upto_id.
 
-The normal case is cheap on the prompt side: the request is the current (already cached)
-prompt plus one instruction, so the server only has to *write* the summary. If some
+The normal request is the current prompt plus one instruction. Thinking is disabled,
+so cache reuse depends on how the server renders the chat template. If some
 older messages were never summarized (a "gap", e.g. history trimmed before this feature
 existed), those are summarized first in chunks that fit the context.
 
@@ -212,7 +212,7 @@ def run(cfg: Config, db: DB, client: Client, chat_id: int, est: Estimator, n_ctx
     """Compact a chat: summarize older messages and move the start of what is sent forward.
 
     Any gap (older messages neither summarized nor sent) is summarized first. Then the whole
-    conversation is summarized, reusing the cached prompt, and only the most recent messages
+    conversation is summarized, and only the most recent messages
     (compact_keep of the budget) stay word for word. Memory suggestions not already known
     are queued.
 
@@ -231,7 +231,7 @@ def run(cfg: Config, db: DB, client: Client, chat_id: int, est: Estimator, n_ctx
         already saved by then are kept.
     """
     instruction = PROMPT.format(words=cfg.summary_words)
-    options = thinking_options(cfg, db.chat_thinking(chat_id))
+    options = thinking_options(cfg, "off")
     max_out = int(cfg.summary_words * 2.2) + 400
     limit, _, budget = limits(cfg, n_ctx)
     request_budget = limit - max_out   # a compaction request may use the reply reserve
@@ -327,8 +327,8 @@ def warm_cache(cfg: Config, db: DB, client: Client, chat_id: int, est: Estimator
                cancel: threading.Event | None = None):
     """Process the new prompt ahead of time so the next reply starts quickly.
 
-    It sends the next turn's prompt with a 1-token reply, so the server caches it. Errors are
-    ignored: the next reply then just processes the prompt itself.
+    It requests a 1-token reply with thinking disabled. If the next turn uses a different
+    template prefix or warming fails, the server processes the prompt again.
 
     Args:
         cfg: The settings.
@@ -342,7 +342,7 @@ def warm_cache(cfg: Config, db: DB, client: Client, chat_id: int, est: Estimator
     """
     built = build(cfg, db, chat_id, n_ctx, est, persist_start=False)
     try:
-        options = thinking_options(cfg, db.chat_thinking(chat_id))
+        options = thinking_options(cfg, "off")
         for kind, val in client.stream_chat(built.messages, max_tokens=1, **options):
             if cancel is not None and cancel.is_set():
                 return

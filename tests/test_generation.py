@@ -44,7 +44,7 @@ def test_side_question_leaves_messages_alone(db, cfg):
     assert result.text == "short title"
     call = client.stream_chat.call_args
     assert call.args[0][-1] == {"role": "user", "content": "question\n\ntitle please"}
-    assert call.kwargs == {"max_tokens": 32}
+    assert call.kwargs == {"max_tokens": 32, "chat_template_kwargs": {"enable_thinking": False}}
     assert [m["content"] for m in db.messages(cid)] == ["question"]
 
 

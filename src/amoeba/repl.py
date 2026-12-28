@@ -88,7 +88,7 @@ Chats
   /system -                  use the config's default system prompt
   /system none               no system prompt
 
-Thinking (saved per chat, applies to subsequent requests)
+Thinking (saved per chat, applies to replies and retries)
   /think                     show the setting and where it comes from
   /think off                 disable model thinking
   /think on                  enable thinking with the server's budget
@@ -96,6 +96,7 @@ Thinking (saved per chat, applies to subsequent requests)
   /think default             follow the global setting again
   Set thinking = "default", "on", "off" or a number like 256 in config.toml
   above [sampling]. "default" keeps the sampling and server settings.
+  /title, /distill, compaction and cache warming always run with thinking off.
   show_reasoning only controls display. Requires a compatible model and server.
 
 Messages
@@ -891,7 +892,7 @@ class Repl:
             self.start_background(self.chat_id, outcome.compact_reason)
 
     def ask_side_question(self, instruction: str, **extra) -> StreamResult:
-        """Ask about the chat without saving anything. Reuses the cached prompt prefix.
+        """Ask about the chat without saving anything or requesting thinking.
 
         Args:
             instruction: The question, added as a last user message.

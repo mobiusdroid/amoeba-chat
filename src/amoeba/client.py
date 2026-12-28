@@ -29,6 +29,8 @@ def thinking_options(cfg: Config, override: str | int | None) -> dict:
         return {}
     template = dict(cfg.sampling.get("chat_template_kwargs", {}))
     template["enable_thinking"] = mode != "off"
+    if mode == "off":
+        template.pop("reasoning_effort", None)
     options = {"chat_template_kwargs": template}
     if isinstance(mode, int):
         options["reasoning_budget_tokens"] = mode
@@ -354,12 +356,13 @@ class Client:
             httpx.HTTPError: The connection failed.
         """
         sampling = self.cfg.sampling.copy()
-        if "enable_thinking" in extra.get("chat_template_kwargs", {}):
+        enabled = extra.get("chat_template_kwargs", {}).get("enable_thinking")
+        if enabled is not None:
             # A stale budget or an effort of "none" would defeat an explicit /think on.
             sampling.pop("reasoning_budget_tokens", None)
             sampling.pop("thinking_budget_tokens", None)
-            if sampling.get("reasoning_effort") in ("none", "off"):
-                sampling.pop("reasoning_effort")
+            if not enabled or sampling.get("reasoning_effort") in ("none", "off"):
+                sampling.pop("reasoning_effort", None)
         body = {
             "messages": messages,
             "stream": True,

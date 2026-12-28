@@ -271,6 +271,7 @@ def test_large_gap_is_summarized_in_chunks(db):
     assert len(client.calls) > 2                     # several chunks, then the final pass
     for call in client.calls:
         assert Estimator().tokens(json.dumps(call["messages"])) < 1200
+        assert call["chat_template_kwargs"]["enable_thinking"] is False
     assert db.get_chat(chat_id)["summary_upto_id"] == ids[-1]
 
 
