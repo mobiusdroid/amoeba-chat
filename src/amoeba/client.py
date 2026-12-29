@@ -151,7 +151,7 @@ def _lines(response: httpx.Response, limit: int) -> Iterator[str]:
 
 
 # The server's JSON is checked before use: anything answering at server_url (a wrong port,
-# a proxy, a misbehaving server) must not be able to crash amoeba with an unexpected shape.
+# a proxy, a misbehaving server) must not be able to crash amoeba-chat with an unexpected shape.
 def _is_number(value) -> bool:
     """Check whether a JSON value is a finite number (booleans don't count).
 
@@ -231,7 +231,7 @@ def http_client(url: str, key: str, **kw) -> httpx.Client:
     local = is_local(url)
     if key and not local and httpx.URL(url).scheme == "http" and url not in _warned_unencrypted:
         _warned_unencrypted.add(url)
-        print(f"amoeba: warning: the API key is sent unencrypted to {url}; use https:// for"
+        print(f"amoeba-chat: warning: the API key is sent unencrypted to {url}; use https:// for"
               " a server on another machine", file=sys.stderr)
     headers = {"Authorization": f"Bearer {key}"} if key else {}
     # Uncompressed, so the size limits above measure what is actually held in memory
@@ -283,7 +283,7 @@ class Client:
                 with self.http.stream("GET", "/props") as r:
                     if r.status_code == 401:
                         self.props_error = ("server requires an API key: set api_key in the"
-                                            " config or AMOEBA_API_KEY")
+                                            " config or AMOEBA_CHAT_API_KEY")
                     elif r.status_code != 200:
                         body = read_body(r, MAX_ERROR, "the error", cut=True)
                         self.props_error = (f"/props returned {r.status_code}: "

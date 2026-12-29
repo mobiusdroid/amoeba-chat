@@ -29,13 +29,13 @@ CONFIG_PATH = _xdg("XDG_CONFIG_HOME", ".config") / "amoeba" / "config.toml"
 DEFAULT_DATA_DIR = _xdg("XDG_DATA_HOME", ".local/share") / "amoeba"
 
 DEFAULT_CONFIG_TEXT = """\
-# amoeba configuration
+# amoeba-chat configuration
 
 # Base URL of llama-server (no trailing /v1).
 server_url = "http://127.0.0.1:9931"
 
 # API key, if llama-server was started with --api-key / LLAMA_ARG_API_KEY.
-# Can also be provided with the AMOEBA_API_KEY environment variable.
+# Can also be provided with the AMOEBA_CHAT_API_KEY environment variable.
 api_key = ""
 
 # Model name sent with each request. llama-server ignores this; leave empty.
@@ -112,7 +112,7 @@ data_dir = ""
 
 @dataclass
 class Config:
-    """amoeba's settings, from the config file and the environment.
+    """amoeba-chat's settings, from the config file and the environment.
 
     The settings are explained in DEFAULT_CONFIG_TEXT, which becomes the config file.
 
@@ -304,14 +304,32 @@ def parse_thinking(value: object) -> str | int:
     raise ValueError("expected on, off, default or a token budget from 1 to 2147483647")
 
 
+def _override(setting: str, default: str = "") -> str:
+    """Read an environment override and warn about legacy names without printing values.
+
+    Args:
+        setting: The suffix shared by the current and deprecated names.
+        default: Value to use when neither name is set.
+
+    Returns:
+        The current variable's value, even if empty, or the legacy value or default.
+    """
+    name = f"AMOEBA_CHAT_{setting}"
+    legacy = f"AMOEBA_{setting}"
+    if legacy in os.environ:
+        print(f"amoeba-chat: {legacy} is deprecated and will be removed in v1.0.0. "
+              f"Use {name} instead.", file=sys.stderr)
+    return os.environ.get(name, os.environ.get(legacy, default))
+
+
 def load(path: str | os.PathLike | None = None) -> Config:
     """Load the config file and apply environment overrides.
 
-    A missing file gives the defaults. AMOEBA_URL overrides server_url; AMOEBA_API_KEY, then
+    A missing file gives the defaults. AMOEBA_CHAT_URL overrides server_url; AMOEBA_CHAT_API_KEY, then
     the file, then LLAMA_ARG_API_KEY give the API key.
 
     Args:
-        path: The config file; $AMOEBA_CONFIG or CONFIG_PATH if None.
+        path: The config file; $AMOEBA_CHAT_CONFIG or CONFIG_PATH if None.
 
     Returns:
         The settings.
@@ -319,19 +337,20 @@ def load(path: str | os.PathLike | None = None) -> Config:
     Raises:
         SystemExit: The file can't be trusted or isn't valid TOML.
     """
-    path = Path(path or os.environ.get("AMOEBA_CONFIG") or CONFIG_PATH).expanduser()
+    env_path = _override("CONFIG")
+    path = Path(path or env_path or CONFIG_PATH).expanduser()
     cfg = Config(path=path)
     raw: dict = {}
     if path.exists():
         problem = _untrusted(path)
         if problem:
-            sys.exit(f"amoeba: not using the config file: {problem}")
+            sys.exit(f"amoeba-chat: not using the config file: {problem}")
         try:
             raw = tomllib.loads(path.read_text())
         except tomllib.TOMLDecodeError as e:
-            sys.exit(f"amoeba: error in {path}: {e}")
+            sys.exit(f"amoeba-chat: error in {path}: {e}")
     if raw.get("api_key") and path.stat().st_mode & 0o077:
-        print(f"amoeba: {path} holds an API key and other users can read it;"
+        print(f"amoeba-chat: {path} holds an API key and other users can read it;"
               f" fix with: chmod 600 {path}", file=sys.stderr)
     for key, value in raw.items():
         if key == "data_dir":
@@ -339,23 +358,23 @@ def load(path: str | os.PathLike | None = None) -> Config:
                 cfg.data_dir = Path(value).expanduser()
         elif key == "cache_warming":
             if value not in ("auto", "always", "never"):
-                sys.exit(f"amoeba: invalid cache_warming in {path}: expected auto, always or never")
+                sys.exit(f"amoeba-chat: invalid cache_warming in {path}: expected auto, always or never")
             cfg.cache_warming = value
         elif key == "thinking":
             try:
                 cfg.thinking = parse_thinking(value)
             except ValueError as e:
-                sys.exit(f"amoeba: invalid thinking setting in {path}: {e}")
+                sys.exit(f"amoeba-chat: invalid thinking setting in {path}: {e}")
         elif key in ("path",) or not hasattr(cfg, key):
-            print(f"amoeba: ignoring unknown config key {key!r}", file=sys.stderr)
+            print(f"amoeba-chat: ignoring unknown config key {key!r}", file=sys.stderr)
         else:
             setattr(cfg, key, value)
 
-    cfg.server_url = os.environ.get("AMOEBA_URL", cfg.server_url).rstrip("/")
+    cfg.server_url = _override("URL", cfg.server_url).rstrip("/")
     if cfg.server_url.endswith("/v1"):
         cfg.server_url = cfg.server_url[:-3]
     cfg.api_key = (
-        os.environ.get("AMOEBA_API_KEY")
+        _override("API_KEY")
         or cfg.api_key
         or os.environ.get("LLAMA_ARG_API_KEY", "")
     )

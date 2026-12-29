@@ -1,4 +1,4 @@
-"""amoeba's JSONL format (amoeba-chat/1): "messages" is plain OpenAI chat format, and
+"""amoeba-chat's JSONL format (amoeba-chat/1): "messages" is plain OpenAI chat format, and
 everything else about a message is in "message_meta", one entry per message."""
 
 from __future__ import annotations
@@ -178,7 +178,7 @@ def test_sending_to_the_model_is_unchanged(db):
 
 
 def test_export_chats_defaults_to_jsonl(tmp_path, monkeypatch):
-    """`amoeba export chats` writes JSONL by default."""
+    """`amoeba-chat export chats` writes JSONL by default."""
     from amoeba import cli
     from amoeba.db import DB
     monkeypatch.chdir(tmp_path)
@@ -189,5 +189,5 @@ def test_export_chats_defaults_to_jsonl(tmp_path, monkeypatch):
     d.add_message(d.create_chat("t"), "user", "hi")
     d.close()
     assert cli.main(["--config", str(cfg), "export", "chats"]) == 0
-    [out] = tmp_path.glob("amoeba-chats-*.jsonl")
+    [out] = tmp_path.glob("amoeba-chat-chats-*.jsonl")
     assert json.loads(out.read_text())["format"] == "amoeba-chat/1"

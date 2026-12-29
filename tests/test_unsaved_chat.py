@@ -1,4 +1,4 @@
-"""A new chat (at startup, /new, `amoeba new`) is saved only when its first message is sent:
+"""A new chat (at startup, /new, `amoeba-chat new`) is saved only when its first message is sent:
 until then nothing about it is in the database, and leaving it leaves nothing behind."""
 
 from __future__ import annotations
@@ -240,7 +240,7 @@ def test_a_failed_reply_still_saves_the_chat_with_its_message(cfg, db, capsys):
 
 
 def test_amoeba_starts_on_a_new_chat(tmp_path, monkeypatch):
-    """amoeba and `amoeba new` start on a new chat, with any title and prompt, saving nothing."""
+    """amoeba-chat and `amoeba-chat new` start on a new chat, with any title and prompt, saving nothing."""
     cfg = tmp_path / "config.toml"
     cfg.write_text(f'data_dir = "{tmp_path / "data"}"\n')
     from amoeba.db import DB
@@ -275,4 +275,4 @@ def test_amoeba_starts_on_a_new_chat(tmp_path, monkeypatch):
     assert cli.main(["--config", str(cfg), "open", "1"]) == 0
     assert started == [(None, "", None), (None, "T", "S"), (1, "", None)]
     d = DB(tmp_path / "data" / "chat.db")
-    assert len(d.list_chats(10)) == 1                      # `amoeba new` saved nothing yet
+    assert len(d.list_chats(10)) == 1                      # `amoeba-chat new` saved nothing yet

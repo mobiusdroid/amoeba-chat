@@ -1,19 +1,36 @@
 # Changelog
 
-All notable changes to amoeba are listed here. The format follows
-[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and amoeba uses
+All notable changes to amoeba-chat are listed here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and amoeba-chat uses
 [Semantic Versioning](https://semver.org/). Releases that migrate the database say so,
-because an older amoeba can't open the database afterwards.
+because an older version can't open the database afterwards.
 
 ## [Unreleased]
 
-- Added per-reply timing for compaction waits, server response, first token, first
+## [0.3.0] - 2026-12-28
+
+### Added
+
+- Per-reply timing for compaction waits, server response, first token, first
   visible answer, thinking, answer streaming and total elapsed time. The measurements
   are saved with replies and included in JSONL exports.
-- Added configurable cache warming after compaction (`auto`, `always`, `never`).
+- Configurable cache warming after compaction (`auto`, `always`, `never`).
   Warmups follow the chat's thinking settings with a one-token limit. By default,
   warming runs when prompt caching is enabled.
   Timing reports now show warming duration and the next request's cached token count.
+
+### Changed
+
+- Renamed the command to `amoeba-chat` and the environment variables to
+  `AMOEBA_CHAT_URL`, `AMOEBA_CHAT_API_KEY` and `AMOEBA_CHAT_CONFIG`. The new variables
+  take precedence over the old ones. Config and database paths are unchanged.
+- Default command-line export and backup names now start with `amoeba-chat-`.
+  The JSONL format and in-chat `/export` names are unchanged.
+
+### Deprecated
+
+- The `amoeba` command and the `AMOEBA_URL`, `AMOEBA_API_KEY` and `AMOEBA_CONFIG`
+  environment variables still work with warnings until their removal in v1.0.0.
 
 ## [0.2.0] - 2026-12-27
 
@@ -76,7 +93,8 @@ First release.
 - `amoeba import chats` for amoeba JSONL and OpenAI-format chats, and
   `amoeba import memories`.
 
-[Unreleased]: https://github.com/mobiusdroid/amoeba-chat/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/mobiusdroid/amoeba-chat/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/mobiusdroid/amoeba-chat/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/mobiusdroid/amoeba-chat/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/mobiusdroid/amoeba-chat/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/mobiusdroid/amoeba-chat/releases/tag/v0.1.0

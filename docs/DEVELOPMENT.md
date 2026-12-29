@@ -1,4 +1,4 @@
-# Developing amoeba
+# Developing amoeba-chat
 
 ## Setup
 
@@ -10,7 +10,7 @@ Or run it from the project directory without installing:
 
 ```bash
 uv sync --locked
-uv run amoeba
+uv run amoeba-chat
 ```
 
 ## Tests
@@ -31,7 +31,7 @@ travels to the server and back, and where to look when something breaks.
 ## Releasing
 
 Each change gets a line under `## [Unreleased]` in [CHANGELOG.md](../CHANGELOG.md) as it
-lands. Say so when a change migrates the database, since an older amoeba can't open it
+lands. Say so when a change migrates the database, since an older amoeba-chat can't open it
 afterwards. To release, for example, 0.2.0:
 
 1. In `CHANGELOG.md`, rename `## [Unreleased]` to `## [0.2.0] - YYYY-MM-DD`, add a new

@@ -39,7 +39,7 @@ def _parse_selection(text: str, n: int) -> list[int]:
 
 
 def cmd_import_chats(args, cfg) -> int:
-    """Run `amoeba import chats FILE`: amoeba's JSONL, or OpenAI-format chats.
+    """Run `amoeba-chat import chats FILE`: amoeba-chat's JSONL, or OpenAI-format chats.
 
     Args:
         args: The parsed command line: file, match, list, select and update.
@@ -97,7 +97,7 @@ def cmd_import_chats(args, cfg) -> int:
 
 
 def cmd_import_memories(args, cfg) -> int:
-    """Run `amoeba import memories FILE`: list what would be added and ask first.
+    """Run `amoeba-chat import memories FILE`: list what would be added and ask first.
 
     Memories go into every chat's prompt (or every prompt of their chat), so a file never
     adds them unseen.
@@ -164,14 +164,14 @@ def _may_write(paths: list[Path], force: bool) -> bool:
         if confirm_replace(paths):
             return True
     except UnsafeTarget as e:
-        print(f"amoeba: {safe(str(e))}", file=sys.stderr)
+        print(f"amoeba-chat: {safe(str(e))}", file=sys.stderr)
         return False
     print("nothing written (--force replaces existing files)", file=sys.stderr)
     return False
 
 
 def cmd_export(args, cfg) -> int:
-    """Run `amoeba export chats|memories`.
+    """Run `amoeba-chat export chats|memories`.
 
     Args:
         args: The parsed command line: what, format, chat, output and force.
@@ -184,7 +184,7 @@ def cmd_export(args, cfg) -> int:
     db = DB(cfg.db_path)
     stamp = datetime.now().strftime("%Y%m%d-%H%M")
     if args.what == "memories":
-        out = Path(args.output or f"amoeba-memories-{stamp}.json").expanduser()
+        out = Path(args.output or f"amoeba-chat-memories-{stamp}.json").expanduser()
         if not _may_write([out], args.force):
             return 1
         exporters.export_memories(db, out)
@@ -196,14 +196,21 @@ def cmd_export(args, cfg) -> int:
         if not db.get_chat(i):
             print(f"no chat #{i}", file=sys.stderr)
             return 1
-    default = {"jsonl": f"amoeba-chats-{stamp}.jsonl",
-               "markdown": f"amoeba-markdown-{stamp}"}[args.format]
+    default = {"jsonl": f"amoeba-chat-chats-{stamp}.jsonl",
+               "markdown": f"amoeba-chat-markdown-{stamp}"}[args.format]
     out = Path(args.output or default).expanduser()
     if not _may_write(exporters.output_paths(db, args.format, ids, out), args.force):
         return 1
     getattr(exporters, f"export_{args.format}")(db, ids, out)
     print(f"exported {len(ids)} chats ({args.format}) to {out.resolve()}")
     return 0
+
+
+def legacy_main() -> int:
+    """Run the deprecated console entry point and return the command's exit status."""
+    print("amoeba: deprecated and will be removed in v1.0.0. Use amoeba-chat instead.",
+          file=sys.stderr)
+    return main()
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -215,7 +222,7 @@ def main(argv: list[str] | None = None) -> int:
     Returns:
         The exit status.
     """
-    p = argparse.ArgumentParser(prog="amoeba", description="Minimal terminal chat for llama-server.")
+    p = argparse.ArgumentParser(prog="amoeba-chat", description="Minimal terminal chat for llama-server.")
     p.add_argument("--config", help=f"config file (default {config_mod.CONFIG_PATH})")
     sub = p.add_subparsers(dest="cmd", metavar="command")
 
@@ -232,9 +239,9 @@ def main(argv: list[str] | None = None) -> int:
     s = sub.add_parser("search", help="full-text search across all chats")
     s.add_argument("words", nargs="+")
 
-    s = sub.add_parser("import", help="import chats or memories that amoeba exported")
+    s = sub.add_parser("import", help="import chats or memories that amoeba-chat exported")
     imp = s.add_subparsers(dest="source", metavar="what", required=True)
-    c = imp.add_parser("chats", help="chats from a JSONL file: amoeba's own export, or any"
+    c = imp.add_parser("chats", help="chats from a JSONL file: amoeba-chat's own export, or any"
                        " file with one OpenAI-format chat per line")
     c.add_argument("file", help="the .jsonl file")
     c.add_argument("--match", help="only chats whose title contains this text")
@@ -242,15 +249,15 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--list", action="store_true", help="list chats that would be imported and stop")
     c.add_argument("--update", action="store_true",
                    help="replace chats that are already here (same id) after asking")
-    c = imp.add_parser("memories", help="memories from a file `amoeba export memories`"
+    c = imp.add_parser("memories", help="memories from a file `amoeba-chat export memories`"
                        " wrote (lists them and asks first)")
     c.add_argument("file", help="the .json file")
 
     s = sub.add_parser("export", help="export chats or memories")
     s.add_argument("what", choices=["chats", "memories"])
     s.add_argument("--format", choices=exporters.FORMATS, default="jsonl",
-                   help="chats format: jsonl (default; amoeba's own, OpenAI message format,"
-                        " reads back with `amoeba import chats`) or markdown")
+                   help="chats format: jsonl (default; amoeba-chat's own, OpenAI message format,"
+                        " reads back with `amoeba-chat import chats`) or markdown")
     s.add_argument("--chat", type=int, action="append", help="chat number (repeatable; default all)")
     s.add_argument("-o", "--output", help="output file (directory for markdown)")
     s.add_argument("--force", action="store_true",
@@ -275,7 +282,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "export":
         return cmd_export(args, cfg)
     if args.cmd == "backup":
-        out = Path(args.output or f"amoeba-backup-{datetime.now():%Y%m%d-%H%M}.db").expanduser()
+        out = Path(args.output or f"amoeba-chat-backup-{datetime.now():%Y%m%d-%H%M}.db").expanduser()
         if not _may_write([out], args.force):
             return 1
         DB(cfg.db_path).backup(out)
@@ -294,7 +301,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if not sys.stdin.isatty() or not sys.stdout.isatty():
-        print("amoeba's chat mode needs an interactive terminal", file=sys.stderr)
+        print("amoeba-chat's chat mode needs an interactive terminal", file=sys.stderr)
         return 1
 
     from amoeba.client import Client

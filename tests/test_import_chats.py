@@ -1,4 +1,4 @@
-"""`amoeba import chats FILE`: amoeba's own JSONL comes back exactly as it was exported, and
+"""`amoeba-chat import chats FILE`: amoeba-chat's own JSONL comes back exactly as it was exported, and
 plain OpenAI-format chats from other tools import too. The file is untrusted."""
 
 from __future__ import annotations
@@ -145,7 +145,7 @@ def test_round_trip_keeps_what_amoeba_uses(tmp_path):
 
 @pytest.fixture
 def env(tmp_path, monkeypatch):
-    """Provide a way to run `amoeba import chats` with a private test config and scripted answers.
+    """Provide a way to run `amoeba-chat import chats` with a private test config and scripted answers.
 
     Returns:
         A function running the command (with answers= for the questions), a function opening
@@ -157,7 +157,7 @@ def env(tmp_path, monkeypatch):
     asked = []
 
     def run(*args, answers=()):
-        """Run `amoeba import chats` with these arguments.
+        """Run `amoeba-chat import chats` with these arguments.
 
         Args:
             *args: The arguments after "import chats".
@@ -286,7 +286,7 @@ def test_plain_chats_get_the_same_id_every_time(tmp_path):
 
 
 def test_roles_amoeba_does_not_have_are_skipped_with_a_note(tmp_path):
-    """Roles and parts amoeba has no place for are skipped and counted."""
+    """Roles and parts amoeba-chat has no place for are skipped and counted."""
     f = write_lines(tmp_path / "f.jsonl", {"messages": [
         {"role": "developer", "content": [{"type": "text", "text": "dev rules"}]},
         {"role": "user", "content": "hi"},
@@ -369,7 +369,7 @@ def test_oversized_attachments_are_skipped(tmp_path, monkeypatch):
 
 
 def test_attached_text_not_in_amoeba_form_is_kept_whole(tmp_path):
-    """A text attachment not in amoeba's fenced form is kept whole."""
+    """A text attachment not in amoeba-chat's fenced form is kept whole."""
     f = write_lines(tmp_path / "f.jsonl", {
         "messages": [{"role": "user", "content": [{"type": "text", "text": "raw file body"},
                                                   {"type": "text", "text": "question"}]}],
@@ -392,7 +392,7 @@ def test_bad_lines_are_reported_and_the_rest_imported(env, tmp_path, capsys):
     assert run(f) == 0
     err = capsys.readouterr().err
     for text in ("line 1: not valid JSON", "line 2: not a JSON object", "line 4: no \"messages\"",
-                 "line 5: written by a newer amoeba", "line 6: written by a newer amoeba",
+                 "line 5: written by a newer amoeba-chat", "line 6: written by a newer amoeba-chat",
                  "line 8: a message's content"):
         assert text in err, text
     assert [c["title"] for c in open_db().list_chats()] == ["fine"]

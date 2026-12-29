@@ -12,7 +12,7 @@ export in an open format built on OpenAI's chat format.
 
 ## Why it's fast
 
-- **Prompt caching.** amoeba keeps the system prompt, memories and history in a stable
+- **Prompt caching.** amoeba-chat keeps the system prompt, memories and history in a stable
   order so llama-server can reuse the unchanged part of the conversation.
 - **Long chats are compacted, not silently cut.** When a chat nears the context limit,
   the model writes a summary of the conversation and the oldest messages are then sent only
@@ -50,10 +50,10 @@ tag in place of `vX.Y.Z`:
 uv python install 3.11    # only if you don't have Python 3.11 or newer yet
 git clone https://github.com/mobiusdroid/amoeba-chat.git
 cd amoeba-chat
-git checkout vX.Y.Z       # the release's tag, e.g. v0.1.0
+git checkout vX.Y.Z       # the release's tag
 uv tool install . --force \
   -c <(uv export --frozen --no-dev --no-emit-project --no-hashes --quiet)
-amoeba --help
+amoeba-chat --help
 ```
 
 The `-c <(uv export …)` part installs exactly the dependency versions in `uv.lock`, the
@@ -61,7 +61,7 @@ ones CI checks for known vulnerabilities. A plain `uv tool install` (or installi
 wheel attached to a release) would pick the newest versions instead.
 
 amoeba-chat is also on PyPI as `amoeba-chat`: `uv tool install amoeba-chat` (or
-`pipx install amoeba-chat`) gives you the same `amoeba` command. That's quicker, but it
+`pipx install amoeba-chat`) gives you the same `amoeba-chat` command. That's quicker, but it
 gets the newest dependency versions in the same way.
 
 To update to a newer release, check the
@@ -77,16 +77,36 @@ git checkout vX.Y.Z       # the release you want
 To remove it: `uv tool uninstall amoeba-chat`. Your chats and config stay in
 `~/.local/share/amoeba` and `~/.config/amoeba`.
 
+### Upgrading from 0.2.x
+
+Starting with v0.3.0, use `amoeba-chat` wherever you used `amoeba`. Subcommands and
+options are unchanged. Update shell profiles, scripts and service files before v1.0.0.
+
+| Deprecated | Replacement |
+|---|---|
+| `amoeba` | `amoeba-chat` |
+| `AMOEBA_URL` | `AMOEBA_CHAT_URL` |
+| `AMOEBA_API_KEY` | `AMOEBA_CHAT_API_KEY` |
+| `AMOEBA_CONFIG` | `AMOEBA_CHAT_CONFIG` |
+
+The old names still work and warn on stderr until their removal in v1.0.0.
+If both forms of a variable are set, the new name wins, even when empty.
+`--config` takes precedence over both config variables.
+
+Your existing config and database stay in place. Default filenames for command-line
+exports and backups now start with `amoeba-chat-`. Update any scripts that match
+filenames or use `-o` to choose a stable name. Existing exports still import normally.
+
 ## Configuration
 
 Create the config file and edit it:
 
 ```bash
-amoeba config          # creates ~/.config/amoeba/config.toml (prints the path)
+amoeba-chat config          # creates ~/.config/amoeba/config.toml (prints the path)
 ```
 
 The config can run a command (`editor`) and decides where your chats and API key go, so
-amoeba refuses to use one that other users could change or replace. That means a file
+amoeba-chat refuses to use one that other users could change or replace. That means a file
 owned by another user, or a file or any folder above it writable by others (checked up to
 your home folder, like ssh does; shared folders like `/tmp` are fine). The error shows the
 `chmod` that fixes it.
@@ -120,28 +140,28 @@ Environment variables override the file:
 
 | Variable | Overrides |
 |---|---|
-| `AMOEBA_URL` | `server_url` |
-| `AMOEBA_API_KEY` | `api_key` (falls back to `LLAMA_ARG_API_KEY` if neither is set) |
-| `AMOEBA_CONFIG` | which config file to use |
+| `AMOEBA_CHAT_URL` | `server_url` |
+| `AMOEBA_CHAT_API_KEY` | `api_key` (falls back to `LLAMA_ARG_API_KEY` if neither is set) |
+| `AMOEBA_CHAT_CONFIG` | which config file to use |
 
 **Your llama-server requires an API key.** Without one you'll see
 `server requires an API key` at startup. Put it in `api_key` or export
-`AMOEBA_API_KEY`.
+`AMOEBA_CHAT_API_KEY`.
 
 ## Usage
 
 ```bash
-amoeba                 # start a new chat (/list and /open to continue an earlier one)
-amoeba new             # the same
-amoeba new "Title" --system "You are a terse assistant."
-amoeba open 5          # open chat #5 (or: amoeba open "sarracenia")
-amoeba list            # list chats
-amoeba search reverse image search
+amoeba-chat                 # start a new chat (/list and /open to continue an earlier one)
+amoeba-chat new             # the same
+amoeba-chat new "Title" --system "You are a terse assistant."
+amoeba-chat open 5          # open chat #5 (or: amoeba-chat open "sarracenia")
+amoeba-chat list            # list chats
+amoeba-chat search reverse image search
 ```
 
 ### Commands
 
-Run `/help` to view all available commands and options in amoeba.
+Run `/help` to view all available commands and options in amoeba-chat.
 
 ### How memories work
 
@@ -152,7 +172,7 @@ before. `/distill` and `/title` reuse the cached conversation, so they're cheap.
 ### Long chats (compaction)
 
 The model only knows what's in the prompt for the current turn, and a long chat
-eventually doesn't fit. amoeba handles this the way Open WebUI's compact feature does:
+eventually doesn't fit. amoeba-chat handles this the way Open WebUI's compact feature does:
 
 - **When:** after a reply that leaves the context about 85% full (`compact_at`), or
   whenever you run `/compact`.
@@ -197,21 +217,21 @@ eventually doesn't fit. amoeba handles this the way Open WebUI's compact feature
 
 ## Importing chats and memories
 
-`amoeba import chats` reads a JSONL file: amoeba's own export (see
+`amoeba-chat import chats` reads a JSONL file: amoeba-chat's own export (see
 [The JSONL format](#the-jsonl-format)), or any file with one OpenAI-format chat per line,
 like `{"messages": [{"role": "user", "content": "..."}, ...]}`. To bring in chats from
 another app, convert its export to that shape first.
 
 ```bash
-amoeba import chats amoeba-chats.jsonl            # everything in the file
-amoeba import chats chats.jsonl --list            # show what would be imported
-amoeba import chats chats.jsonl --select          # pick chats by number
-amoeba import chats chats.jsonl --match "ohio"    # only matching titles
-amoeba import chats chats.jsonl --update          # replace chats already here (asks first)
-amoeba import memories amoeba-memories.json       # what `amoeba export memories` wrote
+amoeba-chat import chats amoeba-chat-chats.jsonl       # everything in the file
+amoeba-chat import chats chats.jsonl --list            # show what would be imported
+amoeba-chat import chats chats.jsonl --select          # pick chats by number
+amoeba-chat import chats chats.jsonl --match "ohio"    # only matching titles
+amoeba-chat import chats chats.jsonl --update          # replace chats already here (asks first)
+amoeba-chat import memories amoeba-chat-memories.json  # what `amoeba-chat export memories` wrote
 ```
 
-- **Round trip:** a chat exported by amoeba comes back exactly as it was: messages,
+- **Round trip:** a chat exported by amoeba-chat comes back exactly as it was: messages,
   attachments, images, timestamps, models, reasoning and the summary.
 - **Safe to run again:** a chat whose `id` is already in your database is skipped.
   Chats without an `id` get one computed from their messages, so the same file never
@@ -220,15 +240,15 @@ amoeba import memories amoeba-memories.json       # what `amoeba export memories
   and asks first: the file names chats by id, so it could name any of yours.
 - **The file is treated as someone else's.** Without `--update` it never changes a chat
   you already have, not even to add a summary. Images must be embedded as `data:` URLs; links are never downloaded, so
-  a file can't make amoeba contact a server. They're kept as placeholders. Lines that
+  a file can't make amoeba-chat contact a server. They're kept as placeholders. Lines that
   can't be read are listed and skipped, and the rest is imported.
-- **What amoeba has no place for is skipped, with a count:** `tool` messages, tool
+- **What amoeba-chat has no place for is skipped, with a count:** `tool` messages, tool
   calls, audio and other non-text, non-image parts, and system messages after the start
   of a chat. A `system` or `developer` message at the start becomes the chat's system
   prompt.
-- **Memories** go into prompts, so `amoeba import memories` always lists the ones it would
+- **Memories** go into prompts, so `amoeba-chat import memories` always lists the ones it would
   add, with the chat each belongs to, and asks first. It leaves out memories already
-  here (same id, or the same text for the same chats) and memories you deleted. amoeba
+  here (same id, or the same text for the same chats) and memories you deleted. amoeba-chat
   keeps the ids of deleted memories, not their text. It also leaves out chat-only
   memories whose chat isn't here; making them global would put them into every chat. So
   import the chats first.
@@ -236,15 +256,15 @@ amoeba import memories amoeba-memories.json       # what `amoeba export memories
 ## Exporting
 
 ```bash
-amoeba export chats                         # all chats, amoeba's JSONL format
-amoeba export chats --chat 3 --chat 7       # specific chats
-amoeba export chats --format markdown -o ~/chat-archive   # .md files + images
-amoeba export memories                      # memories as JSON
-amoeba backup                               # one-file copy of the whole database
+amoeba-chat export chats                         # all chats, amoeba-chat's JSONL format
+amoeba-chat export chats --chat 3 --chat 7       # specific chats
+amoeba-chat export chats --format markdown -o ~/chat-archive   # .md files + images
+amoeba-chat export memories                      # memories as JSON
+amoeba-chat backup                               # one-file copy of the whole database
 ```
 
-- **JSONL** (the default) is amoeba's own complete format, built on the OpenAI chat
-  format that most tools read. `amoeba import chats` reads it back. See
+- **JSONL** (the default) is amoeba-chat's own complete format, built on the OpenAI chat
+  format that most tools read. `amoeba-chat import chats` reads it back. See
   [The JSONL format](#the-jsonl-format) below.
 - **Summaries** are included in both formats: as a `summary` field in JSONL, and as a
   section at the top in Markdown.
@@ -257,12 +277,12 @@ amoeba backup                               # one-file copy of the whole databas
 - **backup** copies the SQLite database, which contains every chat, attachment and memory,
   and the input history.
 - **Where files go:** without `-o`, exports and backups are written to the current folder
-  under names like `amoeba-backup-20261210-1530.db`. They hold your private chats, so the
+  under names like `amoeba-chat-backup-20261210-1530.db`. They hold your private chats, so the
   repository's `.gitignore` excludes all of these names in case you run them here.
 - **Existing files are never replaced silently.** If an export or backup would replace a
-  file that's already there, amoeba asks first (Enter means no). For Markdown it asks once
+  file that's already there, amoeba-chat asks first (Enter means no). For Markdown it asks once
   if the folder already holds files with the same names. `--force` replaces without
-  asking, for scripts. amoeba never writes through a symbolic link: if the output (or a
+  asking, for scripts. amoeba-chat never writes through a symbolic link: if the output (or a
   Markdown folder) is one, it stops instead. Files are written in full under a temporary
   name and then moved into place, so a failed export leaves the old file as it was.
 
@@ -303,20 +323,20 @@ in the same order. It's kept apart because some APIs reject unknown fields insid
   so, marked `"available": false`.
 - **Meta fields** are all optional except `id` and `created_at`: `model` and `reasoning`
   for replies, plus what the server reported (`finish_reason`, `usage`, `timings`),
-  Amoeba's `client_timings` (milliseconds and context token counts), and
+  amoeba-chat's `client_timings` (milliseconds and context token counts), and
   `interrupted` if you stopped the reply.
 - **Summary:** `summary` is the compaction summary, covering the first
   `summary_covers_messages` messages (not counting the system prompt).
 - **Dates** are ISO 8601 with the time zone. Each chat is exactly one line, even for
   readers that split on Unicode line separators.
 
-`amoeba import chats` reads it back (see
+`amoeba-chat import chats` reads it back (see
 [Importing chats and memories](#importing-chats-and-memories)). Converting it takes a few
 lines. For example, every chat as a plain transcript:
 
 ```python
 import json
-for line in open("amoeba-chats.jsonl"):
+for line in open("amoeba-chat-chats.jsonl"):
     chat = json.loads(line)
     print("#", chat["title"])
     for m in chat["messages"]:
@@ -343,7 +363,7 @@ for line in open("amoeba-chats.jsonl"):
   help.
 - **Switching between chats** means the next reply in the other chat reprocesses its
   prompt. llama-server keeps one cached conversation per slot.
-- **`server requires an API key`**: set `api_key` or `AMOEBA_API_KEY`.
+- **`server requires an API key`**: set `api_key` or `AMOEBA_CHAT_API_KEY`.
 - **An image seems ignored**: check `/info` for `vision True`. Without it, llama-server
   wasn't started with `--mmproj`.
 - **Alt+Enter doesn't add a new line in your terminal**: press Esc, then Enter, or use `/edit`.

@@ -1,12 +1,13 @@
 .venv
 __pycache__
 
-# amoeba's exports and backups hold private chats: never commit them if they are created
-# here. These are the default names (amoeba export / backup, and /export in a chat).
+# amoeba-chat's exports and backups hold private chats: never commit them if they are created
+# here. These are the default names (amoeba-chat export / backup, and /export in a chat).
 amoeba-*.json
 amoeba-*.jsonl
 amoeba-*.db
 amoeba-markdown-*/
+amoeba-chat-markdown-*/
 chat-*-openwebui.json
 chat-*.jsonl
 chat-*-markdown/

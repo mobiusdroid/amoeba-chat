@@ -56,8 +56,18 @@ def test_every_default_export_and_backup_name_is_gitignored(tmp_path, monkeypatc
     made = sorted(p.relative_to(work).as_posix() + ("/" if p.is_dir() else "")
                   for p in work.rglob("*"))
     assert len([m for m in made if "/" not in m.rstrip("/")]) == 6   # all six were written
+    for pattern in ("amoeba-chat-chats-*.jsonl", "amoeba-chat-markdown-*",
+                    "amoeba-chat-memories-*.json", "amoeba-chat-backup-*.db"):
+        assert len(list(work.glob(pattern))) == 1
     not_ignored = [m for m in made if not ignored(m)]
     assert not_ignored == [], f"would be committable: {not_ignored}"
+
+
+def test_legacy_exports_remain_private():
+    """Default exports from older releases must still be ignored."""
+    for name in ("amoeba-chats-20261210-1530.jsonl", "amoeba-markdown-20261210-1530/chat.md",
+                 "amoeba-memories-20261210-1530.json", "amoeba-backup-20261210-1530.db"):
+        assert ignored(name), name
 
 
 def test_markdown_export_in_a_chat_goes_into_its_own_folder(tmp_path, monkeypatch):

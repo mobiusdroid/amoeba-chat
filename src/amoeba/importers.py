@@ -1,4 +1,4 @@
-"""Importing amoeba's own JSONL (amoeba-chat/1, see exporters.py and the README), or plain
+"""Importing amoeba-chat's own JSONL (amoeba-chat/1, see exporters.py and the README), or plain
 OpenAI-format chats: one JSON object per line with a "messages" list.
 
 The file may come from anywhere, so every value is checked before use (JSON can hold any
@@ -181,7 +181,7 @@ def _numbers(value) -> dict | None:
 
 
 def _unrender(text: str) -> tuple[str | None, str]:
-    """Take a text file apart the way amoeba shows it to the model.
+    """Take a text file apart the way amoeba-chat shows it to the model.
 
     That is "[Attached file: name]" and a code block.
 
@@ -245,7 +245,7 @@ def _image(part: dict, about: dict, n: int, notes: Counter) -> dict | None:
         return None
     m = _DATA_URL.match(url)
     if not m:
-        # Never fetched: a link could be anything, and a chat file shouldn't make amoeba
+        # Never fetched: a link could be anything, and a chat file shouldn't make amoeba-chat
         # contact a server. The image is kept as a placeholder, like one that is gone.
         notes["images given as links kept as placeholders (not downloaded)"] += 1
         return dict(kind="image", name=name or f"image-{n}", mime="")
@@ -376,7 +376,7 @@ def parse_chat(rec, line: int) -> Chat:
     if isinstance(fmt, str) and fmt.startswith(FORMAT):
         version = fmt[len(FORMAT):]
         if not (version.isdigit() and int(version) <= VERSION):
-            raise Unreadable(f"written by a newer amoeba ({fmt[:40]}); update amoeba to import it")
+            raise Unreadable(f"written by a newer amoeba-chat ({fmt[:40]}); update amoeba-chat to import it")
     messages = rec.get("messages")
     if not isinstance(messages, list):
         raise Unreadable('no "messages" list')
@@ -452,8 +452,8 @@ def read_chats(path: Path) -> tuple[list[Chat], list[str]]:
             if not raw.strip():
                 continue
             if n == 1 and raw.lstrip().startswith(b"["):
-                raise Unreadable("this is a JSON array, not JSONL: amoeba reads one chat per"
-                                 " line (as `amoeba export chats --format jsonl` writes)")
+                raise Unreadable("this is a JSON array, not JSONL: amoeba-chat reads one chat per"
+                                 " line (as `amoeba-chat export chats --format jsonl` writes)")
             try:
                 rec = json.loads(raw)
             except (ValueError, RecursionError):
@@ -540,7 +540,7 @@ def import_chats(db: DB, chats: list[Chat], *, update: bool = False) -> dict:
 
 
 def read_memories(path: Path) -> tuple[list[dict], list[str]]:
-    """Read the memories in an amoeba memories export (a JSON list).
+    """Read the memories in an amoeba-chat memories export (a JSON list).
 
     Args:
         path: The file.
@@ -559,7 +559,7 @@ def read_memories(path: Path) -> tuple[list[dict], list[str]]:
     except (ValueError, RecursionError):
         raise Unreadable("not valid JSON") from None
     if not isinstance(data, list):
-        raise Unreadable("not a list of memories (as `amoeba export memories` writes)")
+        raise Unreadable("not a list of memories (as `amoeba-chat export memories` writes)")
     out, problems = [], []
     for n, m in enumerate(data, 1):
         content = m.get("content") if isinstance(m, dict) else None
@@ -600,7 +600,7 @@ def new_memories(db: DB, memories: list[dict]) -> tuple[list[dict], Counter]:
             why["already here"] += 1
             continue
         if m["id"] and db.memory_id_was_deleted(m["id"]):
-            why["deleted in amoeba before"] += 1
+            why["deleted in amoeba-chat before"] += 1
             continue
         chat = db.find_chat_by_uuid(m["chat"]) if m["chat"] else None
         if m["chat"] and not chat:

@@ -1,4 +1,4 @@
-"""`amoeba import memories FILE` reads what `amoeba export memories` writes. Memories go into
+"""`amoeba-chat import memories FILE` reads what `amoeba-chat export memories` writes. Memories go into
 prompts, so the file's memories are always listed and only added after a yes."""
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ ESC = "\x1b"
 
 @pytest.fixture
 def env(tmp_path, monkeypatch):
-    """Provide a way to run `amoeba import memories` with a private test config and scripted
+    """Provide a way to run `amoeba-chat import memories` with a private test config and scripted
     answers.
 
     Returns:
@@ -28,7 +28,7 @@ def env(tmp_path, monkeypatch):
     asked = []
 
     def run(path, answers=()):
-        """Run `amoeba import memories` on a file.
+        """Run `amoeba-chat import memories` on a file.
 
         Args:
             path: The memories file.
@@ -194,7 +194,7 @@ def test_deleted_memories_stay_deleted(env, tmp_path, capsys):
     d.delete_memory(mid)
     d.close()
     assert run(tmp_path / "old.json") == 0
-    assert "1 deleted in amoeba before" in capsys.readouterr().out
+    assert "1 deleted in amoeba-chat before" in capsys.readouterr().out
     assert asked == [] and contents(open_db()) == []
 
 

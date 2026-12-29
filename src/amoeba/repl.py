@@ -74,7 +74,7 @@ Typing
 
 Chats
   /new [title]               start a new chat (saved when you send its first
-                             message; amoeba also starts on a new chat)
+                             message; amoeba-chat also starts on a new chat)
   /list [n], /ls [n]         recent chats (default 20)
   /open <id|title>           switch chat (no argument: list chats)
   /rename <title>            rename this chat
@@ -137,7 +137,7 @@ Other
   /context                   context usage
   /context reset             send the full history again
   /export [fmt] [path]       export this chat: markdown (default) or jsonl
-                             (amoeba's own format; amoeba import chats reads
+                             (amoeba-chat's own format; amoeba-chat import chats reads
                              it back). Markdown goes into a folder, jsonl
                              into a file; default: chat-N-markdown/ or
                              chat-N.jsonl here.
@@ -148,7 +148,7 @@ Other
   /quit, /q, /exit           quit (plain 'quit' or 'exit' also works)
 
 Outside the chat
-  amoeba --help              import, export, backup, config and more
+  amoeba-chat --help         import, export, backup, config and more
 """
 
 DISTILL_PROMPT = (
@@ -730,7 +730,7 @@ class Repl:
             print(red(f"! {safe(self.client.props_error)}"))
         else:
             vision = {True: "yes", False: "no", None: "?"}[self.client.vision()]
-            limit = (f" (amoeba uses {self.cfg.context_limit:,})"
+            limit = (f" (amoeba-chat uses {self.cfg.context_limit:,})"
                      if self.cfg.context_limit and self.cfg.context_limit < self.client.n_ctx() else "")
             print(dim(f"{safe(self.client.model_name()) or 'model'} · server context {self.client.n_ctx():,}{limit}"
                       f" · vision {vision} · {self.cfg.server_url}"))
@@ -1655,12 +1655,12 @@ class Repl:
             print(f"context  {self.client.n_ctx():,} tokens"
                   + (f" (limited to {self.cfg.context_limit:,} by config)" if self.cfg.context_limit else ""))
             print(f"vision   {self.client.vision()}")
-        print(f"config   {self.cfg.path}{'' if self.cfg.path.exists() else ' (not created; run: amoeba config)'}")
+        print(f"config   {self.cfg.path}{'' if self.cfg.path.exists() else ' (not created; run: amoeba-chat config)'}")
         print(f"database {self.cfg.db_path}")
         print(f"chat     {'new (not saved yet)' if self.chat_id is None else f'#{self.chat_id}'}")
 
     def cmd_quit(self, arg):
-        """/quit: leave amoeba.
+        """/quit: leave amoeba-chat.
 
         Args:
             arg: The text after the command name. Ignored.

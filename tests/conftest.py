@@ -36,7 +36,8 @@ def cfg(tmp_path):
 @pytest.fixture(autouse=True)
 def _clean_env(monkeypatch):
     """Keep the user's real environment out of the tests."""
-    for var in ("AMOEBA_URL", "AMOEBA_API_KEY", "LLAMA_ARG_API_KEY", "AMOEBA_CONFIG"):
+    for var in ("AMOEBA_CHAT_URL", "AMOEBA_CHAT_API_KEY", "AMOEBA_CHAT_CONFIG",
+                "AMOEBA_URL", "AMOEBA_API_KEY", "AMOEBA_CONFIG", "LLAMA_ARG_API_KEY"):
         monkeypatch.delenv(var, raising=False)
 
 

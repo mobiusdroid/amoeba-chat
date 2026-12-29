@@ -1,4 +1,4 @@
-# How amoeba fits together
+# How amoeba-chat fits together
 
 This document maps the code for troubleshooting: which module does what, how a message
 travels from the prompt to llama-server and back, what runs in the background, and where to
@@ -124,10 +124,10 @@ flowchart TD
 | `clipboard.py` | Puts text on the clipboard via wl-copy or xclip, for `/copy`. | `clipboard.copy_text` |
 | `client.py` | Talks to llama-server over HTTP (httpx): `/props` for the model's details, `/v1/chat/completions` streamed. Caps how much it reads. | `client.Client.stream_chat`, `client.Client.props` |
 | `db.py` | The SQLite database: schema and migrations, every read and write, full-text search, secure delete, backups. | `db.DB` |
-| `exporters.py` | Writes chats as amoeba's JSONL or as Markdown, and memories as JSON. Makes Markdown exports safe to open in any viewer. | `exporters.export_jsonl`, `exporters.export_markdown`, `exporters.export_memories` |
-| `importers.py` | Reads amoeba's JSONL or plain OpenAI-format chats and memories files, checking every field before anything is stored. | `importers.read_chats`, `importers.import_chats`, `importers.read_memories` |
+| `exporters.py` | Writes chats as amoeba-chat's JSONL or as Markdown, and memories as JSON. Makes Markdown exports safe to open in any viewer. | `exporters.export_jsonl`, `exporters.export_markdown`, `exporters.export_memories` |
+| `importers.py` | Reads amoeba-chat's JSONL or plain OpenAI-format chats and memories files, checking every field before anything is stored. | `importers.read_chats`, `importers.import_chats`, `importers.read_memories` |
 | `markdown.py` | Renders Markdown to terminal colours as it streams in, one character at a time; code blocks are highlighted with rich. | `markdown.Renderer`, `markdown.render` |
-| `wrap.py` | Word-wraps printed text and the input box. `wrap.safe` removes terminal escape sequences from any text that didn't come from amoeba. | `wrap.Wrapper`, `wrap.safe` |
+| `wrap.py` | Word-wraps printed text and the input box. `wrap.safe` removes terminal escape sequences from any text that didn't come from amoeba-chat. | `wrap.Wrapper`, `wrap.safe` |
 | `config.py` | Loads `~/.config/amoeba/config.toml`, refuses a config file others could have changed, applies environment overrides. | `config.load`, `config.Config` |
 | `private.py` | Creates files and folders only you can read, and refuses to write through symbolic links. | `private.open_private`, `private.private_dir` |
 
@@ -135,8 +135,9 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    start(["amoeba ..."]) --> main["cli.main<br/>parse the command line"]
-    main --> load["config.load<br/>read config.toml (refused if another user owns<br/>or can change it), then AMOEBA_URL / AMOEBA_API_KEY"]
+    start(["amoeba-chat ..."]) --> main["cli.main<br/>parse the command line"]
+    legacy(["amoeba ..."]) --> warn["cli.legacy_main<br/>warn on stderr"] --> main
+    main --> load["config.load<br/>read config.toml (refused if another user owns<br/>or can change it), then AMOEBA_CHAT_URL / AMOEBA_CHAT_API_KEY"]
     load --> which{command?}
     which -- "config" --> writecfg["config.write_default"]
     which -- "import chats / memories" --> imp["cli.cmd_import_chats<br/>cli.cmd_import_memories"]
@@ -149,8 +150,14 @@ flowchart TD
     conn --> repl["repl.Repl.run<br/>banner (fetches /props), then the prompt loop"]
 ```
 
-`amoeba` and `amoeba new` start on a new chat that isn't saved: nothing about it is in the
-database until its first message is sent (`lifecycle.ChatLifecycle.append`). `amoeba open` and
+`cli.legacy_main` forwards the original arguments to `cli.main`. Until v1.0.0,
+`config._override` warns on stderr for deprecated `AMOEBA_*` names and prefers each
+`AMOEBA_CHAT_*` replacement. The config path comes from `--config`, then
+`AMOEBA_CHAT_CONFIG`, then its legacy alias if the new variable is unset, then the XDG
+default. The Python package and storage directories still use `amoeba`.
+
+`amoeba-chat` and `amoeba-chat new` start on a new chat that isn't saved: nothing about it is in the
+database until its first message is sent (`lifecycle.ChatLifecycle.append`). `amoeba-chat open` and
 `/open` go to a saved chat.
 
 ## Sending a message
@@ -419,13 +426,13 @@ flowchart LR
 
 ```mermaid
 flowchart LR
-    subgraph export["Export (amoeba export, /export)"]
+    subgraph export["Export (amoeba-chat export, /export)"]
         direction TB
         e1["cli.cmd_export / repl.Repl.cmd_export"] --> e2["exporters.output_paths,<br/>ask before replacing (repl.confirm_replace,<br/>via cli._may_write, which handles --force)"]
         e2 --> e3["exporters.export_jsonl<br/>exporters.export_markdown<br/>exporters.export_memories"]
         e3 --> e4[("user-only files,<br/>symbolic links refused")]
     end
-    subgraph import["Import (amoeba import)"]
+    subgraph import["Import (amoeba-chat import)"]
         direction TB
         i1[("JSONL / JSON file")] --> i2["importers.read_chats → parse_chat<br/>importers.read_memories → new_memories"]
         i2 --> i3["list, --match, --select,<br/>ask before --update replaces<br/>or memories are added"]
@@ -434,7 +441,7 @@ flowchart LR
     end
 ```
 
-- JSONL is amoeba's format `amoeba-chat/1`: `messages` is plain OpenAI chat format and
+- JSONL is amoeba-chat's format `amoeba-chat/1`: `messages` is plain OpenAI chat format and
   everything else is in `message_meta` (`exporters.jsonl_chat`; the README describes the
   fields). An export imports back to the same chats (`test_import_chats.py`,
   `test_jsonl_format.py`).
@@ -514,7 +521,7 @@ erDiagram
 ```
 
 - `messages_fts` is a full-text index of message text, kept in step by triggers; `/search`
-  and `amoeba search` use it (`db.DB.search`).
+  and `amoeba-chat search` use it (`db.DB.search`).
 - `lifecycle.ChatLifecycle.set_thinking` keeps draft preferences in memory until the first
   message commits. `db.DB.set_chat_thinking` stores overrides by chat UUID in `state`.
   Resetting the override or deleting the chat removes its entry. Local preferences
@@ -524,7 +531,7 @@ erDiagram
   input that sent it.
 - The schema version is SQLite's `user_version`. `db.DB` creates the schema or runs the
   missing `db.MIGRATIONS` when it opens the file. Migrations can't be undone: going back to an
-  older amoeba after one ran isn't supported.
+  older amoeba-chat after one ran isn't supported.
 - The `source`, `source_id` and `raw` columns are unused leftovers (SQLite can't drop them
   without rebuilding the tables).
 
@@ -532,8 +539,8 @@ erDiagram
 
 | Symptom | Where to look | Tests |
 |---|---|---|
-| amoeba won't start: "not using the config file" | `config._untrusted`: another user owns or can change the config file or a folder above it. The message says which and how to fix it. | `test_config.py` |
-| "cannot reach …", "server requires an API key" | `client.Client.props`; `server_url`, `api_key`, `AMOEBA_URL`, `AMOEBA_API_KEY` in `config.load`. | `test_client_hostile.py`, `test_config.py` |
+| amoeba-chat won't start: "not using the config file" | `config._untrusted`: another user owns or can change the config file or a folder above it. The message says which and how to fix it. | `test_config.py` |
+| "cannot reach …", "server requires an API key" | `client.Client.props`; `server_url`, `api_key`, `AMOEBA_CHAT_URL`, `AMOEBA_CHAT_API_KEY` in `config.load`. | `test_client_hostile.py`, `test_config.py` |
 | A warning about an unencrypted key | `client.http_client`: an API key sent over plain HTTP to another machine. | `test_security.py` |
 | A reply stops with "passed … characters" or "larger than" | The size limits `client.MAX_REPLY`, `client.MAX_EVENT` and `client.MAX_JSON`. | `test_response_limits.py` |
 | A reply looks garbled or badly coloured | `markdown.Renderer` (try `render_markdown = false` to compare), then `wrap.Wrapper`. | `test_markdown.py`, `test_wrap.py` |
@@ -550,5 +557,5 @@ erDiagram
 | A new chat isn't saved, or an empty one is | `lifecycle.ChatLifecycle.append`, `repl.Repl.not_saved`. | `test_unsaved_chat.py` |
 | An import skips chats or parts | The counts and notes it prints come from `importers.parse_chat` and `importers.import_chats`. | `test_import_chats.py`, `test_import_memories.py` |
 | An export won't write, or asks to replace files | `exporters.output_paths`, `cli._may_write`, `repl.confirm_replace`; symbolic links are refused by `private.refuse_link`. | `test_export_overwrite.py` |
-| "database is locked", or opening is slow once | `db.DB` waits up to 30 seconds for another connection (another amoeba, or a background compaction) to finish writing. A one-time scrub after an upgrade rewrites the file (`db.DB._scrub`); if another amoeba has it open, the scrub is tried again next time. | `test_db.py` |
+| "database is locked", or opening is slow once | `db.DB` waits up to 30 seconds for another connection (another amoeba-chat, or a background compaction) to finish writing. A one-time scrub after an upgrade rewrites the file (`db.DB._scrub`); if another amoeba-chat has it open, the scrub is tried again next time. | `test_db.py` |
 | Deleted text still found in the database file | `db.DB` secure delete and `db.DB._fts_secure_delete`. | `test_db.py`, `test_input_history.py` |

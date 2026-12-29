@@ -1,6 +1,6 @@
 [project]
 name = "amoeba-chat"
-version = "0.2.0"
+version = "0.3.0"
 description = "A minimal, fast terminal chat client for llama-server"
 readme = "README.md"
 license = "MIT"
@@ -19,7 +19,8 @@ Changelog = "https://github.com/mobiusdroid/amoeba-chat/blob/main/CHANGELOG.md"
 Issues = "https://github.com/mobiusdroid/amoeba-chat/issues"
 
 [project.scripts]
-amoeba = "amoeba.cli:main"
+amoeba-chat = "amoeba.cli:main"
+amoeba = "amoeba.cli:legacy_main"
 
 [build-system]
 requires = ["hatchling"]

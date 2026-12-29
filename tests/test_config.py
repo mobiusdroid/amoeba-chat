@@ -52,7 +52,7 @@ def test_unknown_keys_are_reported(tmp_path, capsys):
 
 
 def test_invalid_toml_exits(tmp_path):
-    """A config file that isn't valid TOML stops amoeba."""
+    """A config file that isn't valid TOML stops amoeba-chat."""
     with pytest.raises(SystemExit):
         config.load(write(tmp_path, "this is = = not toml"))
 
@@ -64,12 +64,12 @@ def test_server_url_is_normalized(tmp_path, url):
 
 
 def test_env_overrides(tmp_path, monkeypatch):
-    """AMOEBA_API_KEY and AMOEBA_URL override the file, which overrides LLAMA_ARG_API_KEY."""
+    """AMOEBA_CHAT_API_KEY and AMOEBA_CHAT_URL override the file, which overrides LLAMA_ARG_API_KEY."""
     path = write(tmp_path, 'server_url = "http://file"\napi_key = "from-file"')
     monkeypatch.setenv("LLAMA_ARG_API_KEY", "from-llama-env")
     assert config.load(path).api_key == "from-file"
-    monkeypatch.setenv("AMOEBA_API_KEY", "from-env")
-    monkeypatch.setenv("AMOEBA_URL", "http://env/v1")
+    monkeypatch.setenv("AMOEBA_CHAT_API_KEY", "from-env")
+    monkeypatch.setenv("AMOEBA_CHAT_URL", "http://env/v1")
     cfg = config.load(path)
     assert cfg.api_key == "from-env" and cfg.server_url == "http://env"
 
@@ -81,8 +81,8 @@ def test_llama_key_used_as_last_resort(tmp_path, monkeypatch):
 
 
 def test_config_path_from_env(tmp_path, monkeypatch):
-    """AMOEBA_CONFIG chooses the config file."""
-    monkeypatch.setenv("AMOEBA_CONFIG", str(write(tmp_path, "context_limit = 5")))
+    """AMOEBA_CHAT_CONFIG chooses the config file."""
+    monkeypatch.setenv("AMOEBA_CHAT_CONFIG", str(write(tmp_path, "context_limit = 5")))
     assert config.load().context_limit == 5
 
 
@@ -126,7 +126,7 @@ def _refused(path) -> str:
         path: The config file.
 
     Returns:
-        The message amoeba exits with.
+        The message amoeba-chat exits with.
     """
     with pytest.raises(SystemExit) as e:
         config.load(path)
@@ -252,3 +252,50 @@ def test_cli_refuses_an_unsafe_config(tmp_path):
     with pytest.raises(SystemExit) as e:
         cli.main(["--config", str(p), "list"])
     assert "not using the config file" in str(e.value)
+
+
+@pytest.mark.parametrize("both", [False, True])
+def test_deprecated_overrides(tmp_path, monkeypatch, capsys, both):
+    """Legacy names warn without disclosing values, even when current names win.
+
+    Args:
+        tmp_path: Private configuration directory.
+        monkeypatch: Isolated environment.
+        capsys: Captured output.
+        both: Set the replacement variables alongside the aliases.
+    """
+    old = write(tmp_path, 'api_key = "file"\ncontext_limit = 10')
+    old.chmod(0o600)
+    new = tmp_path / "new.toml"
+    new.write_text("context_limit = 20")
+    monkeypatch.setenv("AMOEBA_CONFIG", str(old))
+    monkeypatch.setenv("AMOEBA_URL", "http://old/v1")
+    monkeypatch.setenv("AMOEBA_API_KEY", "old-secret")
+    if both:
+        monkeypatch.setenv("AMOEBA_CHAT_CONFIG", str(new))
+        monkeypatch.setenv("AMOEBA_CHAT_URL", "http://new/v1")
+        monkeypatch.setenv("AMOEBA_CHAT_API_KEY", "new-secret")
+
+    cfg = config.load()
+    assert cfg.context_limit == (20 if both else 10)
+    assert cfg.server_url == ("http://new" if both else "http://old")
+    assert cfg.api_key == ("new-secret" if both else "old-secret")
+    out, err = capsys.readouterr()
+    assert not out and "secret" not in err and "http://" not in err and str(tmp_path) not in err
+    assert len(err.splitlines()) == 3
+    for setting in ("CONFIG", "URL", "API_KEY"):
+        assert any(f"AMOEBA_{setting} is deprecated" in line and "v1.0.0" in line
+                   and f"AMOEBA_CHAT_{setting}" in line for line in err.splitlines())
+
+
+def test_explicit_config_and_empty_key(tmp_path, monkeypatch):
+    """An explicit file wins and clearing the current key never revives a legacy secret.
+
+    Args:
+        tmp_path: Private configuration directory.
+        monkeypatch: Isolated environment.
+    """
+    monkeypatch.setenv("AMOEBA_CHAT_CONFIG", str(tmp_path / "other.toml"))
+    monkeypatch.setenv("AMOEBA_API_KEY", "old-secret")
+    monkeypatch.setenv("AMOEBA_CHAT_API_KEY", "")
+    assert config.load(write(tmp_path, 'api_key = "file"')).api_key == "file"

@@ -1,4 +1,4 @@
-"""amoeba: a minimal, fast terminal chat client for llama-server."""
+"""amoeba-chat: a minimal, fast terminal chat client for llama-server."""
 
 from importlib.metadata import PackageNotFoundError, version
 
