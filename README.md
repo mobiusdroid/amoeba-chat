@@ -384,4 +384,6 @@ Setting up, running the tests and making a release are covered in
 
 ## AI Disclosure
 
-I used Claude Code, Qwen4, and Codex to assist with developing this chat client. This was not built in a single session of "vibe coding"; this project has been a labor of love spanning weeks+ and many iterations, changes, security audits, refactoring, and so on. The LLMs involved were primarily used to write the code. I was responsible for all decision making; the programming language used, the libraries used, how imports and exports should work, the UI design, security testing, the interface functionality, how everything should work on the backend, etc. I also personally review all code produced by the LLMs.
+As of January 1st 2027 no cloud models are being used to develop this project. All code is written by either me or a local open-weight model.
+
+Prototyped by Codex, Claude Code, and Qwen4. I was responsible for all decision making; the programming language used, the libraries used, how imports and exports should work, the UI design, security testing, the interface functionality, how everything should work on the backend, etc. I also personally review all code produced by AI.
